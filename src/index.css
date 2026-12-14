@@ -1,111 +1,88 @@
+/* ProjectX — پایه: فونت Local، توکن‌های طراحی مرکزی، بازنشانی استایل‌ها
+   برای تغییر رنگ‌های برند فقط مقادیر --c-* همین فایل را عوض کن. */
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url(./assets/fonts/estedad-arabic-400-normal.woff2) format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FE80-FEFC; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url(./assets/fonts/estedad-latin-400-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 500; font-display: swap;
+  src: url(./assets/fonts/estedad-arabic-500-normal.woff2) format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FE80-FEFC; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 500; font-display: swap;
+  src: url(./assets/fonts/estedad-latin-500-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url(./assets/fonts/estedad-arabic-600-normal.woff2) format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FE80-FEFC; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 600; font-display: swap;
+  src: url(./assets/fonts/estedad-latin-600-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 700; font-display: swap;
+  src: url(./assets/fonts/estedad-arabic-700-normal.woff2) format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FE80-FEFC; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 700; font-display: swap;
+  src: url(./assets/fonts/estedad-latin-700-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 800; font-display: swap;
+  src: url(./assets/fonts/estedad-arabic-800-normal.woff2) format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+200C-200F, U+2010-2011, U+204F, U+2E41, U+FE80-FEFC; }
+@font-face { font-family: 'Estedad'; font-style: normal; font-weight: 800; font-display: swap;
+  src: url(./assets/fonts/estedad-latin-800-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  /* ---- رنگ‌های هویت بصری: Forest Emerald + Graphite ---- */
+  --c-primary: #087443;          /* سبز زمردی اصلی: عناصر اصلی، وضعیت فعال منو */
+  --c-action: #0A9865;           /* سبز اکشن: دکمه‌ها */
+  --c-primary-hover: #066236;
+  --c-soft: #E5F4EC;             /* سبز روشن: نشان تناسب و پس‌زمینه‌های ملایم */
+  --c-faint: #F0F8F3;            /* سبز بسیار روشن */
+  --c-text: #202826;             /* متن اصلی */
+  --c-text-2: #66716D;           /* متن ثانویه */
+  --c-bg: #F4F6F5;               /* پس‌زمینه‌ی اصلی */
+  --c-card: #FFFFFF;             /* کارت‌ها */
+  --c-line: #E2E8E5;             /* خطوط و حاشیه‌ها */
+  --c-accent: #E9A600;           /* رنگ تأکیدی محدود (ستاره‌ی ذخیره) */
+  --c-on-primary: #FFFFFF;
+  --c-danger: #C2410C;
+  --c-danger-soft: #FDECE4;
+  --c-warn-soft: #FFF4D6;
+  --c-link: #087443;
+  --c-surface-2: #F7F9F8;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  --shadow-sm: 0 1px 2px rgba(20, 40, 32, .05);
+  --shadow-md: 0 4px 14px rgba(20, 40, 32, .07);
+  --shadow-lg: 0 18px 48px rgba(16, 32, 26, .18);
+  --radius-sm: 10px; --radius-md: 14px; --radius-lg: 20px; --radius-xl: 26px;
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+  --font: 'Estedad', 'Vazirmatn', Tahoma, 'Segoe UI', system-ui, sans-serif;
+  --header-h: 68px;
+  --sidebar-w: 236px; --sidebar-w-closed: 72px;
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+:root[data-theme='dark'] {
+  --c-primary: #34C48B; --c-action: #0A9865; --c-primary-hover: #52D6A0;
+  --c-soft: #14301F; --c-faint: #111F18;
+  --c-text: #E8EEEB; --c-text-2: #9AA7A2; --c-bg: #0D1411; --c-card: #151D19; --c-line: #26322D;
+  --c-accent: #F2B72A; --c-link: #52D6A0; --c-surface-2: #1A2420;
+  --c-danger: #FB923C; --c-danger-soft: #3A2218; --c-warn-soft: #3A2E10;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.4); --shadow-md: 0 4px 14px rgba(0,0,0,.35); --shadow-lg: 0 18px 48px rgba(0,0,0,.55);
+  color-scheme: dark;
 }
 
-body {
-  margin: 0;
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
-
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
-}
-
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
-}
-
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
-}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body { margin: 0; font-family: var(--font); font-size: 15px; line-height: 1.7; color: var(--c-text); background: var(--c-bg);
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+#root { min-height: 100vh; }
+h1, h2, h3, h4, p, ul, dl, dd, figure { margin: 0; }
+ul { padding: 0; list-style: none; }
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+img { max-width: 100%; }
+:focus-visible { outline: 2px solid var(--c-action); outline-offset: 2px; border-radius: 6px; }
+::selection { background: var(--c-soft); color: var(--c-primary); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

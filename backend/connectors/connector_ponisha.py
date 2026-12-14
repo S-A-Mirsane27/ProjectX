@@ -13,6 +13,15 @@ HEADERS = {
 DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
+def parse_int_value(value: str) -> int | None:
+    """Convert Persian/Arabic digits and numeric separators safely."""
+    if value is None:
+        return None
+    translated = value.translate(DIGIT_MAP)
+    digits = re.sub(r"[^0-9]", "", translated)
+    return int(digits) if digits else None
+
+
 def to_en_digits(text: str) -> str:
     return text.translate(DIGIT_MAP)
 
@@ -166,22 +175,36 @@ async def fetch_projects(
                                 if tag.get("href", "").startswith("/search/projects/skill") or "skill" in " ".join(tag.get("class", [])):
                                     skill_tags.append(t)
 
-                    proposal_match = re.search(r"([\d,،۰-۹]+)\s*پیشنهاد", card_text)
-                    proposal_count = int(to_en_digits(proposal_match.group(1)).replace(",", "").replace("،", "")) if proposal_match else None
-                    projects.append(
-                        {
-                            "source": "ponisha",
-                            "title": title,
-                            "description": card_text[:280],
-                            "url": full_url,
-                            "skills": list(dict.fromkeys(skill_tags))[:6],
-                            "budget": budget,
-                            "proposal_count": proposal_count,
-                            "source_project_id": full_url.split("?")[0].rstrip("/"),
-                            "age_days": age_days,
-                            "content_hash": make_hash("ponisha", title, full_url),
-                        }
+                    proposal_match = re.search(r"([\d,،۰-۹٠-٩]+)\s*پیشنهاد", card_text)
+                    proposal_count = parse_int_value(proposal_match.group(1)) if proposal_match else None
+                    published_match = re.search(
+                        r"(لحظاتی پیش|\d+\s*(?:ثانیه|دقیقه|ساعت|روز|هفته|ماه)\s*پیش|امروز|دیروز)",
+                        card_text
                     )
+                    published_text = published_match.group(0) if published_match else ""
+                    normalized_skills = list(dict.fromkeys(skill_tags))[:6]
+                    projects.append({
+                        "source": "ponisha",
+                        "title": title,
+                        "description": card_text[:280],
+                        "url": full_url,
+                        "skills": normalized_skills,
+                        "budget": budget,
+                        "proposal_count": proposal_count,
+                        "source_project_id": full_url.split("?")[0].rstrip("/"),
+                        "age_days": age_days,
+                        "published_text": published_text,
+                        "source_fields": {
+                            "title": title,
+                            "budget_text": budget,
+                            "proposal_count": proposal_count,
+                            "published_text": published_text,
+                            "skills": normalized_skills,
+                            "age_days": age_days,
+                        },
+                        "raw_data": {"listing_card_text": card_text[:2500], "listing_url": url, "parser": "ponisha_listing_v2"},
+                        "content_hash": make_hash("ponisha", title, full_url),
+                    })
                     page_added += 1
 
                     if len(projects) >= limit:
