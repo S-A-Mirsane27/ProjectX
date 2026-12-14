@@ -5,16 +5,21 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 import httpx
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
 import database
 import categories
+import rate_limit
+import security
 from connectors import connector_ponisha, connector_karlancer, connector_parscoders
 
 app = FastAPI(title="ProjectX - Freelance Opportunity Radar", version="2.0.0")
 allowed_origins = [x.strip() for x in os.getenv("PROJECTX_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Authorization","Content-Type"])
+# Register the origin guard before CORS so the CORS middleware stays outermost
+# and still decorates guard rejections with the proper headers.
+app.add_middleware(security.OriginGuardMiddleware)
+app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Content-Type"])
 
 @app.on_event("startup")
 def startup(): database.init_db()
@@ -26,7 +31,10 @@ class RegisterInput(BaseModel):
     specialty: str = Field(default="برنامه‌نویس وب", max_length=100)
 class LoginInput(BaseModel): email: EmailStr; password: str
 class GoogleAuthInput(BaseModel): credential: str
-class PasswordSetInput(BaseModel): password: str = Field(min_length=10, max_length=128)
+class PasswordSetInput(BaseModel):
+    password: str = Field(min_length=10, max_length=128)
+    current_password: str | None = Field(default=None, max_length=128)
+    google_credential: str | None = Field(default=None, max_length=8192)
 class ProfileUpdateInput(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     specialty: str = Field(default="برنامه‌نویس وب", max_length=100)
@@ -46,18 +54,29 @@ def verify_password(password: str, stored: str) -> bool:
         return secrets.compare_digest(actual, digest)
     except Exception: return False
 def token_hash(token: str) -> str: return hashlib.sha256(token.encode()).hexdigest()
+def utc_now_iso() -> str: return datetime.now(timezone.utc).isoformat()
+def prune_expired_sessions(conn) -> int:
+    # expires_at is written by issue_session with the same UTC ISO-8601 format,
+    # so this comparison is consistent and never removes a still-valid session.
+    return conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (utc_now_iso(),)).rowcount
 def issue_session(conn, user_id: int) -> str:
+    prune_expired_sessions(conn)
     token = secrets.token_urlsafe(40)
     expires = (datetime.now(timezone.utc) + timedelta(days=14)).isoformat()
     conn.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", (token_hash(token), user_id, expires))
     return token
+def session_expires_at(conn, token: str) -> str:
+    # Cookie Max-Age must match the stored session lifetime, never extend it.
+    row = conn.execute("SELECT expires_at FROM sessions WHERE token_hash=?", (token_hash(token),)).fetchone()
+    return row["expires_at"] if row else ""
 def user_public(row):
-    return {"id":row["id"],"email":row["email"],"name":row["name"],"role":row["specialty"],"specialty":row["specialty"],"avatar_url":row["avatar_url"],"skills":row["skills"],"keywords":row["keywords"],"account_role":row["account_role"],"created_at":row["created_at"]}
-def auth_user(authorization: str | None = Header(default=None)):
-    if not authorization or not authorization.lower().startswith("bearer "): raise HTTPException(401,"برای ادامه وارد حساب کاربری شو.")
-    token=authorization.split(" ",1)[1].strip()
+    return {"id":row["id"],"email":row["email"],"name":row["name"],"role":row["specialty"],"specialty":row["specialty"],"avatar_url":row["avatar_url"],"skills":row["skills"],"keywords":row["keywords"],"account_role":row["account_role"],"has_password":bool(row["password_hash"]),"created_at":row["created_at"]}
+def auth_user(request: Request):
+    token = security.request_token(request)
+    if not token: raise HTTPException(401,"برای ادامه وارد حساب کاربری شو.")
+    security.log_auth_source()
     conn=database.get_connection()
-    row=conn.execute("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?",(token_hash(token),datetime.now(timezone.utc).isoformat())).fetchone()
+    row=conn.execute("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?",(token_hash(token),utc_now_iso())).fetchone()
     conn.close()
     if not row: raise HTTPException(401,"نشست منقضی یا نامعتبر است؛ دوباره وارد شو.")
     return dict(row)
@@ -208,43 +227,139 @@ def health():
     return {"status":"ok" if db=="connected" else "degraded","project":"ProjectX","database":db,"sources":["ponisha","karlancer","parscoders"]}
 
 @app.post("/api/auth/register")
-def register(p:RegisterInput):
+def register(p:RegisterInput, request: Request, response: Response):
+    if rate_limit.ENABLED:
+        key = rate_limit.ip_key("register", rate_limit.client_ip(request))
+        wait = rate_limit.register_limiter.retry_after(key)
+        if wait:
+            raise rate_limit.limit_error(wait)
+        rate_limit.register_limiter.hit(key)
     email=p.email.lower().strip(); conn=database.get_connection()
     if conn.execute("SELECT 1 FROM users WHERE email=?",(email,)).fetchone(): conn.close(); raise HTTPException(409,"این ایمیل قبلاً ثبت شده است.")
     cur=conn.execute("INSERT INTO users(email,name,specialty,password_hash) VALUES(?,?,?,?)",(email,p.name.strip(),p.specialty.strip(),pw_hash(p.password)))
-    uid=cur.lastrowid; admin_email=os.getenv("PROJECTX_ADMIN_EMAIL","").strip().lower();
-    if admin_email and email==admin_email: conn.execute("UPDATE users SET account_role='admin' WHERE id=?",(uid,))
-    token=issue_session(conn,uid); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone(); conn.close()
-    return {"user":user_public(row),"access_token":token,"token_type":"bearer"}
+    uid=cur.lastrowid
+    token=issue_session(conn,uid); expires=session_expires_at(conn,token); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone(); conn.close()
+    security.set_session_cookie(response, request, token, expires)
+    return {"user":user_public(row)}
 @app.post("/api/auth/login")
-def login(p:LoginInput):
+def login(p:LoginInput, request: Request, response: Response):
+    limiter = rate_limit.login_limiter
+    ip_key = rate_limit.ip_key("login", rate_limit.client_ip(request))
+    acct_key = rate_limit.account_key(p.email)
+    if rate_limit.ENABLED:
+        wait = limiter.retry_after(ip_key)
+        if wait:
+            raise rate_limit.limit_error(wait)
     conn=database.get_connection(); row=conn.execute("SELECT * FROM users WHERE lower(email)=?",(p.email.lower(),)).fetchone()
-    if not row or not row["password_hash"] or not verify_password(p.password,row["password_hash"]): conn.close(); raise HTTPException(401,"ایمیل یا رمز عبور اشتباه است.")
-    token=issue_session(conn,row["id"]); conn.execute("UPDATE users SET last_login_at=CURRENT_TIMESTAMP WHERE id=?",(row["id"],)); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(row["id"],)).fetchone(); conn.close()
-    return {"user":user_public(row),"access_token":token,"token_type":"bearer"}
-@app.post("/api/auth/google")
-async def google_auth(p:GoogleAuthInput):
+    if not row or not row["password_hash"] or not verify_password(p.password,row["password_hash"]):
+        conn.close()
+        if rate_limit.ENABLED:
+            limiter.hit(ip_key); limiter.hit(acct_key)
+            wait = max(limiter.retry_after(ip_key), limiter.retry_after(acct_key))
+            if wait:
+                raise rate_limit.limit_error(wait)
+        raise HTTPException(401,"ایمیل یا رمز عبور اشتباه است.")
+    if rate_limit.ENABLED:
+        limiter.reset(acct_key)
+    token=issue_session(conn,row["id"]); expires=session_expires_at(conn,token); conn.execute("UPDATE users SET last_login_at=CURRENT_TIMESTAMP WHERE id=?",(row["id"],)); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(row["id"],)).fetchone(); conn.close()
+    security.set_session_cookie(response, request, token, expires)
+    return {"user":user_public(row)}
+async def verify_google_credential(credential: str) -> dict:
+    """Validate a Google ID token exactly as the login endpoint always has."""
     client_id=os.getenv("GOOGLE_CLIENT_ID","").strip()
     if not client_id: raise HTTPException(503,"ورود گوگل هنوز در تنظیمات سرور فعال نشده است.")
-    async with httpx.AsyncClient(timeout=10) as client: resp=await client.get("https://oauth2.googleapis.com/tokeninfo",params={"id_token":p.credential})
+    async with httpx.AsyncClient(timeout=10) as client: resp=await client.get("https://oauth2.googleapis.com/tokeninfo",params={"id_token":credential})
     if resp.status_code!=200: raise HTTPException(401,"توکن گوگل معتبر نیست.")
     info=resp.json()
     if info.get("aud")!=client_id or info.get("email_verified") not in (True,"true") or info.get("iss") not in ("accounts.google.com","https://accounts.google.com"):
         raise HTTPException(401,"اعتبارسنجی هویت گوگل ناموفق بود.")
+    return info
+@app.post("/api/auth/google")
+async def google_auth(p:GoogleAuthInput, request: Request, response: Response):
+    if rate_limit.ENABLED:
+        key = rate_limit.ip_key("google", rate_limit.client_ip(request))
+        wait = rate_limit.google_limiter.retry_after(key)
+        if wait:
+            raise rate_limit.limit_error(wait)
+        rate_limit.google_limiter.hit(key)
+    info=await verify_google_credential(p.credential)
     email=(info.get("email") or "").lower().strip(); sub=info.get("sub")
     if not email or not sub: raise HTTPException(401,"اطلاعات هویت گوگل ناقص است.")
     conn=database.get_connection(); row=conn.execute("SELECT * FROM users WHERE email=? OR google_sub=?",(email,sub)).fetchone()
     if row: conn.execute("UPDATE users SET google_sub=?,avatar_url=? WHERE id=?",(sub,info.get("picture") or row["avatar_url"],row["id"])); uid=row["id"]
     else: uid=conn.execute("INSERT INTO users(email,name,avatar_url,google_sub) VALUES(?,?,?,?)",(email,info.get("name") or email.split("@")[0],info.get("picture") or "",sub)).lastrowid
-    token=issue_session(conn,uid); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone(); conn.close()
-    return {"user":user_public(row),"access_token":token,"token_type":"bearer"}
+    token=issue_session(conn,uid); expires=session_expires_at(conn,token); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone(); conn.close()
+    security.set_session_cookie(response, request, token, expires)
+    return {"user":user_public(row)}
 @app.post("/api/auth/logout")
-def logout(user=Depends(auth_user), authorization: str=Header(...)):
-    token=authorization.split(" ",1)[1]; conn=database.get_connection(); conn.execute("DELETE FROM sessions WHERE token_hash=?",(token_hash(token),)); conn.commit(); conn.close(); return {"ok":True}
+def logout(request: Request, response: Response):
+    # Logout must also work for an invalid/expired cookie, so it never depends
+    # on a currently-valid session. It revokes only the session presented by
+    # this request and always clears the cookie.
+    token = request.cookies.get(security.COOKIE_NAME)
+    if token:
+        conn=database.get_connection()
+        try:
+            conn.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash(token),))
+            conn.commit()
+        finally:
+            conn.close()
+    security.clear_session_cookie(response, request)
+    return {"ok":True}
+
+async def _verify_password_change_identity(p, user) -> bool:
+    # A session alone is never enough. Accounts that have a password must present
+    # it; Google-only accounts must present a fresh, valid Google credential that
+    # belongs to the same Google subject.
+    if user["password_hash"]:
+        return bool(p.current_password) and verify_password(p.current_password, user["password_hash"])
+    if not (user.get("google_sub") and p.google_credential):
+        return False
+    try:
+        info = await verify_google_credential(p.google_credential)
+    except HTTPException as exc:
+        if exc.status_code == 503: raise
+        return False
+    return bool(info.get("sub")) and info["sub"] == user["google_sub"]
 
 @app.post("/api/auth/set-password")
-def set_password(p:PasswordSetInput,user=Depends(auth_user)):
-    conn=database.get_connection(); conn.execute("UPDATE users SET password_hash=? WHERE id=?",(pw_hash(p.password),user["id"])); conn.commit(); conn.close(); return {"ok":True}
+async def set_password(p:PasswordSetInput, request: Request, response: Response, user=Depends(auth_user)):
+    reauth_key = rate_limit.user_key("pwchange", user["id"])
+    src_key = rate_limit.source_user_key("pwchange", rate_limit.client_ip(request), user["id"])
+    if rate_limit.ENABLED:
+        wait = rate_limit.password_src_limiter.retry_after(src_key)
+        if wait: raise rate_limit.limit_error(wait)
+        rate_limit.password_src_limiter.hit(src_key)
+    if not await _verify_password_change_identity(p, user):
+        if rate_limit.ENABLED:
+            rate_limit.password_limiter.hit(reauth_key)
+            wait = rate_limit.password_limiter.retry_after(reauth_key)
+            if wait: raise rate_limit.limit_error(wait)
+        raise HTTPException(401,"تأیید هویت برای تغییر رمز انجام نشد.")
+    if rate_limit.ENABLED:
+        rate_limit.password_limiter.reset(reauth_key)
+        rate_limit.password_src_limiter.reset(src_key)
+    conn=database.get_connection()
+    try:
+        conn.execute("UPDATE users SET password_hash=? WHERE id=?",(pw_hash(p.password),user["id"]))
+        revoked=conn.execute("DELETE FROM sessions WHERE user_id=?",(user["id"],)).rowcount
+        token=issue_session(conn,user["id"])
+        expires=session_expires_at(conn,token)
+        row=conn.execute("SELECT * FROM users WHERE id=?",(user["id"],)).fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback(); raise
+    finally: conn.close()
+    security.set_session_cookie(response, request, token, expires)
+    return {"ok":True,"revoked_sessions":revoked,"user":user_public(row)}
+
+@app.post("/api/auth/logout-all")
+def logout_all(request: Request, response: Response, user=Depends(auth_user)):
+    conn=database.get_connection()
+    revoked=conn.execute("DELETE FROM sessions WHERE user_id=?",(user["id"],)).rowcount
+    conn.commit(); conn.close()
+    security.clear_session_cookie(response, request)
+    return {"ok":True,"revoked_sessions":revoked}
 
 @app.get("/api/users/me")
 def me(user=Depends(auth_user)): return user_public(user)

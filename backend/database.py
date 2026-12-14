@@ -97,9 +97,20 @@ def init_db():
         _ensure_column(conn, "opportunities", "source_fields_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "opportunities", "source_last_published_text", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "opportunities", "source_updated_at", "TEXT NOT NULL DEFAULT ''")
-        admin_email = os.getenv("PROJECTX_ADMIN_EMAIL", "").strip().lower()
-        if admin_email:
-            conn.execute("UPDATE users SET account_role='admin' WHERE lower(email)=?", (admin_email,))
+        # Bootstrap an initial administrator only through an explicit user id and
+        # only while no administrator exists. Promotion by email is intentionally
+        # unsupported: signup emails are not verified, so anyone could claim the
+        # configured address and gain admin access.
+        bootstrap_admin_id = os.getenv("PROJECTX_ADMIN_USER_ID", "").strip()
+        if bootstrap_admin_id.isdigit():
+            has_admin = conn.execute(
+                "SELECT 1 FROM users WHERE account_role='admin' LIMIT 1"
+            ).fetchone()
+            if not has_admin:
+                conn.execute(
+                    "UPDATE users SET account_role='admin' WHERE id=?",
+                    (int(bootstrap_admin_id),),
+                )
         conn.commit()
     finally:
         conn.close()

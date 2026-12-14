@@ -1,14 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { apiFetch, apiJson, jsonBody, getToken } from '../lib/api'
+import { AUTH_EXPIRED_EVENT, apiFetch, apiJson, jsonBody, purgeLegacyStorage } from '../lib/api'
 
 const AppContext = createContext(null)
 export const useApp = () => useContext(AppContext)
 
-const readJson = (key) => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null } catch { return null } }
-
 export function AppProvider({ children }) {
   const [backendOnline, setBackendOnline] = useState(null) // null = در حال بررسی
-  const [user, setUser] = useState(() => (getToken() ? readJson('px_user') : null))
+  const [user, setUser] = useState(null)
   const [theme, setThemeState] = useState(() => localStorage.getItem('px_theme') || 'light')
   const [sidebarOpen, setSidebarOpenState] = useState(() => localStorage.getItem('px_sidebar') !== 'closed')
   const [mobileMenu, setMobileMenu] = useState(false)
@@ -19,6 +17,8 @@ export function AppProvider({ children }) {
   const [facets, setFacets] = useState(null)
   const [detail, setDetail] = useState(null)
   const toastId = useRef(0)
+  const bootRunning = useRef(false)
+  const lastAuthExpiryAt = useRef(0)
 
   // ---------- پوسته و منو ----------
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('px_theme', theme) }, [theme])
@@ -36,23 +36,59 @@ export function AppProvider({ children }) {
   const dismissToast = useCallback((id) => setToasts((list) => list.filter((t) => t.id !== id)), [])
 
   // ---------- احراز هویت ----------
-  useEffect(() => { if (user) localStorage.setItem('px_user', JSON.stringify(user)); else localStorage.removeItem('px_user') }, [user])
   const openAuth = useCallback((mode = 'login', message = '') => setAuth({ open: true, mode, message }), [])
   const closeAuth = useCallback(() => setAuth((a) => ({ ...a, open: false })), [])
   const requireLogin = useCallback((message) => { openAuth('login', message || 'برای ادامه وارد حساب کاربری شو.') }, [openAuth])
 
+  const clearAuthState = useCallback(() => {
+    setUser(null); setOverrides({}); setSavedCount(0); setFacets(null)
+  }, [])
+
+  // 401 واقعی (نشست نامعتبر): یک‌بار state را پاک کن و فرم ورود را باز کن.
+  // هیچ درخواست تکراری/حلقه‌ای اینجا انجام نمی‌شود.
+  const handleExpiredSession = useCallback(() => {
+    const now = Date.now()
+    if (now - lastAuthExpiryAt.current < 1500) return
+    lastAuthExpiryAt.current = now
+    clearAuthState()
+    const message = 'نشست تو منقضی شده است؛ دوباره وارد شو.'
+    toast(message, 'error')
+    openAuth('login', message)
+  }, [clearAuthState, openAuth, toast])
+
+  useEffect(() => {
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpiredSession)
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpiredSession)
+  }, [handleExpiredSession])
+
   const completeAuth = useCallback((data, welcome) => {
-    localStorage.setItem('px_token', data.access_token)
+    if (!data?.user) return
     setUser(data.user); setOverrides({}); closeAuth()
     toast(welcome || `خوش آمدی ${data.user.name}!`, 'success')
   }, [closeAuth, toast])
 
-  const logout = useCallback(async () => {
-    try { await apiFetch('/api/auth/logout', { method: 'POST' }) } catch { /* نشست محلی در هر حال پاک می‌شود */ }
-    localStorage.removeItem('px_token'); setUser(null); setOverrides({}); setSavedCount(0); setFacets(null)
+  const replaceSession = useCallback((data) => {
+    // پس از تغییر رمز، کوکی جدید توسط پاسخ ست می‌شود؛ فقط پروفایل را تازه کن.
+    if (data?.user) { setUser(data.user); setOverrides({}) }
+  }, [])
+
+  const endLocalSession = useCallback(() => {
+    clearAuthState()
     toast('از حساب کاربری خارج شدی.', 'info')
     window.location.hash = '#/'
-  }, [toast])
+  }, [clearAuthState, toast])
+
+  const logout = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/auth/logout', { method: 'POST', suppress401: true })
+      if (!res.ok && res.status !== 401) throw new Error('logout-failed')
+      endLocalSession()
+    } catch {
+      // کوکی HttpOnly را نمی‌توان از JavaScript پاک کرد؛ اگر سرور در دسترس
+      // نیست، UI را به‌دروغ خارج‌شده نشان نده و امکان تلاش دوباره بده.
+      toast('خروج انجام نشد؛ اتصال به سرور را بررسی و دوباره تلاش کن.', 'error')
+    }
+  }, [endLocalSession, toast])
 
   const saveProfile = useCallback(async (payload) => {
     const updated = await apiJson('/api/users/me', jsonBody('PATCH', payload), 'ذخیره پروفایل انجام نشد. دوباره وارد حساب شو.')
@@ -60,19 +96,31 @@ export function AppProvider({ children }) {
     return updated
   }, [])
 
-  // ---------- بررسی اولیه‌ی Backend و نشست ----------
+  // ---------- بررسی اولیه‌ی Backend و بازیابی نشست ----------
+  const restoreSession = useCallback(async () => {
+    // تنها منبع بازیابی نشست، کوکی HttpOnly است؛ توکنی از localStorage خوانده نمی‌شود.
+    const me = await apiFetch('/api/users/me', { suppress401: true })
+    if (me.ok) setUser(await me.json())
+    else if (me.status === 401) clearAuthState()
+  }, [clearAuthState])
+
   const checkBackend = useCallback(async () => {
+    // React StrictMode در dev افکت را دوبار اجرا می‌کند؛ bootstrap فقط یک‌بار.
+    if (bootRunning.current) return
+    bootRunning.current = true
+    purgeLegacyStorage()
     try {
       const res = await apiFetch('/api/health')
       if (!res.ok) throw new Error('offline')
       setBackendOnline(true)
-      if (getToken()) {
-        const me = await apiFetch('/api/users/me')
-        if (me.ok) setUser(await me.json())
-        else if (me.status === 401) { localStorage.removeItem('px_token'); setUser(null) }
-      } else setUser(null)
-    } catch { setBackendOnline(false) }
-  }, [])
+      await restoreSession()
+    } catch {
+      setBackendOnline(false)
+    } finally {
+      bootRunning.current = false
+    }
+  }, [restoreSession])
+
   useEffect(() => { checkBackend() }, [checkBackend])
 
   // ---------- آمار دسته‌ها و تعداد ذخیره‌ها ----------
@@ -105,10 +153,10 @@ export function AppProvider({ children }) {
 
   const value = useMemo(() => ({
     backendOnline, checkBackend, user, setUser, theme, setTheme, sidebarOpen, setSidebarOpen, mobileMenu, setMobileMenu,
-    auth, openAuth, closeAuth, requireLogin, completeAuth, logout, saveProfile, toasts, toast, dismissToast,
+    auth, openAuth, closeAuth, requireLogin, completeAuth, replaceSession, logout, endLocalSession, saveProfile, toasts, toast, dismissToast,
     stateOf, toggleSave, savedCount, facets, detail, openDetail: setDetail, closeDetail: () => setDetail(null),
   }), [backendOnline, checkBackend, user, theme, setTheme, sidebarOpen, setSidebarOpen, mobileMenu, auth, openAuth, closeAuth,
-    requireLogin, completeAuth, logout, saveProfile, toasts, toast, dismissToast, stateOf, toggleSave, savedCount, facets, detail])
+    requireLogin, completeAuth, replaceSession, logout, endLocalSession, saveProfile, toasts, toast, dismissToast, stateOf, toggleSave, savedCount, facets, detail])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }

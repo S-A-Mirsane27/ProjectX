@@ -1,12 +1,45 @@
-// ارتباط با Backend. کلید توکن (px_token) همان کلید نسخه‌ی قبلی است تا نشست‌های فعلی حفظ شوند.
-export const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
-export const getToken = () => localStorage.getItem('px_token')
+// ارتباط با Backend از مسیر same-origin. در توسعه، Vite مسیر /api را به
+// Backend پروکسی می‌کند تا کوکی HttpOnly روی همین دامنه ست شود.
+export const API_BASE = ''
+
+export const AUTH_EXPIRED_EVENT = 'px:auth-expired'
+
+// Endpointهایی که 401 آن‌ها بخشی از خود فرم است (مثلاً رمز اشتباه) و نباید
+// باعث پاک‌شدن نشست یا بازشدن خودکار پنجره‌ی ورود شوند.
+const AUTH_401_SUPPRESSED = new Set([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/google',
+  '/api/auth/set-password',
+])
+
+// Phase 3: مهاجرت Bearer حذف شده است؛ کلیدهای قدیمی فقط یک‌بار پاک می‌شوند.
+// این تابع هیچ‌گاه توکن را نمی‌خواند یا استفاده نمی‌کند.
+export function purgeLegacyStorage() {
+  try {
+    localStorage.removeItem('px_token')
+    localStorage.removeItem('px_user')
+  } catch { /* localStorage در دسترس نیست */ }
+}
 
 export function apiFetch(url, options = {}) {
-  const token = getToken()
+  const { suppress401 = false, headers, ...fetchOptions } = options
+  const path = String(url).split('?')[0]
   return fetch(`${API_BASE}${url}`, {
-    ...options,
-    headers: { ...(options.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    ...fetchOptions,
+    credentials: 'include',
+    headers: { ...(headers || {}) },
+  }).then((res) => {
+    if (
+      res.status === 401 &&
+      !suppress401 &&
+      !AUTH_401_SUPPRESSED.has(path) &&
+      typeof window !== 'undefined'
+    ) {
+      // یک‌بار در هر پاسخ؛ هیچ retry خودکاری انجام نمی‌شود.
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+    }
+    return res
   })
 }
 
