@@ -12,6 +12,7 @@ import database
 import categories
 import rate_limit
 import security
+import search_parser
 from connectors import connector_ponisha, connector_karlancer, connector_parscoders
 
 app = FastAPI(title="ProjectX - Freelance Opportunity Radar", version="2.0.0")
@@ -41,6 +42,10 @@ class ProfileUpdateInput(BaseModel):
     skills: str = Field(max_length=2000)
     keywords: str = Field(max_length=2000)
 class StateUpdate(BaseModel): user_state: str
+class SearchParseInput(BaseModel):
+    # سقف نهایی در search_parser هم بررسی می‌شود؛ این‌جا فقط از ورودی‌های
+    # بسیار بزرگ جلوگیری می‌کند.
+    query: str = Field(min_length=1, max_length=2000)
 
 
 def pw_hash(password: str) -> str:
@@ -119,6 +124,24 @@ def _contains_term(text, term):
 def _skill_forms(skill):
     normalized = _norm_text(skill)
     return _SKILL_ALIASES.get(normalized, (normalized,))
+
+
+def _skill_matches(blob, tags, skill, exact=False, detected=None):
+    """تطبیق یک مهارت با متن فرصت یا تگ‌های مهارت آن (بدون SQL).
+
+    فقط فیلترهای زبان طبیعی از واژگان گسترده‌ی parser استفاده می‌کنند تا
+    امتیازدهی قبلی پروفایل و فیلتر قدیمی ``skill`` بدون تغییر بمانند.
+    """
+    normalized = _norm_text(skill)
+    forms = search_parser.skill_forms(normalized) or _SKILL_ALIASES.get(normalized, (normalized,))
+    forms = [categories.normalize(form) for form in forms if form]
+    if not forms:
+        return False
+    if exact:
+        return any(tag in forms for tag in tags)
+    if any(tag in forms for tag in tags):
+        return True
+    return search_parser.text_has_skill(blob, normalized, detected)
 
 
 def score_opportunity(item, skills, keywords, specialty=""):
@@ -479,15 +502,39 @@ def _csv(value):
 SORT_MODES = ("relevance", "fit", "priority", "newest", "competition")
 
 
+@app.post("/api/search/parse")
+def search_parse(p: SearchParseInput, user=Depends(auth_user)):
+    """تحلیل عبارت فارسی به فیلترهای ساختاریافته؛ فقط استخراج، بدون جست‌وجو.
+
+    احراز هویت با کوکی نشست انجام می‌شود و OriginGuard مانند سایر
+    درخواست‌های POST روی /api اعمال می‌شود. هیچ Provider بیرونی فعال نیست.
+    """
+    query = p.query.strip()
+    if not query:
+        raise HTTPException(400, "عبارت جست‌وجو خالی است.")
+    try:
+        return search_parser.parse(query)
+    except search_parser.QueryTooLong as exc:
+        raise HTTPException(400, f"عبارت جست‌وجو حداکثر {exc.limit} نویسه است.")
+    except search_parser.ProviderDisabled:
+        raise HTTPException(503, "سرویس تحلیل زبان طبیعی در حال حاضر غیرفعال است.")
+
+
 @app.get("/api/opportunities")
 def opportunities(state: str = "all", min_score: int = 0, search: str = "", source: str = "all", limit: int = 15, offset: int = 0,
                   sort: str = "priority", category: str = "", skill: str = "", budget_min: int | None = None,
                   budget_max: int | None = None, min_fit: int = 0, max_age_days: int | None = None,
-                  max_proposals: int | None = None, user=Depends(auth_user)):
+                  max_proposals: int | None = None, skills_all: str = "", skills_any: str = "",
+                  skills_excluded: str = "", exact_skills: bool = False, user=Depends(auth_user)):
     """
     پارامترهای قدیمی (state, min_score, search, source, limit, offset) بدون تغییر کار می‌کنند.
     پارامترهای اختیاری جدید: sort, category (چندتا با کاما), skill (چندتا با کاما), budget_min/max (تومان),
     min_fit, max_age_days, max_proposals. بدون این پارامترها رفتار همان رفتار قبلی است (پیش‌فرض sort=priority). مقدار relevance برای جست‌وجو با اولویت عنوان است.
+
+    فیلترهای جست‌وجوی زبان طبیعی (همه اختیاری و سازگار با رفتار قبلی):
+    skills_all (همه با هم)، skills_any (یکی کافی است)، skills_excluded (هیچ‌کدام نباشند)
+    و exact_skills (تطبیق دقیق نام مهارت به‌جای تطبیق متنی). این‌ها فقط روی همان
+    ردیف‌های واکشی‌شده با SQL پارامتری و در پایتون اعمال می‌شوند.
     """
     limit = max(1, min(limit, 50)); offset = max(0, offset); conn = database.get_connection()
     skills = [x.strip() for x in (user["skills"] or "").split(",") if x.strip()]
@@ -495,6 +542,9 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
     sort = sort if sort in SORT_MODES else "priority"
     wanted_categories = {c for c in _csv(category) if c in categories.SLUGS}
     skill_filters = [x for x in _csv(skill)]
+    all_skill_filters = _csv(skills_all)
+    any_skill_filters = _csv(skills_any)
+    excluded_skill_filters = _csv(skills_excluded)
     sql = ("SELECT o.*,COALESCE(s.state,'new') AS user_state FROM opportunities o "
            "LEFT JOIN user_opportunity_states s ON s.opportunity_id=o.id AND s.user_id=? WHERE 1=1")
     args = [user["id"]]
@@ -520,6 +570,13 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
         if skill_filters:
             blob = categories.normalize(" ".join([r["title"] or "", (r["description"] or "")[:700], " ".join(skill_list)]))
             if not any(_contains_term(blob, form) for sk in skill_filters for form in _skill_forms(sk)): continue
+        if all_skill_filters or any_skill_filters or excluded_skill_filters:
+            skill_blob = categories.normalize(" ".join([r["title"] or "", (r["description"] or "")[:700], " ".join(skill_list)]))
+            skill_tags = [categories.normalize(tag) for tag in skill_list if tag]
+            detected_skills = search_parser.detect_skills(skill_blob)
+            if all_skill_filters and not all(_skill_matches(skill_blob, skill_tags, sk, exact_skills, detected_skills) for sk in all_skill_filters): continue
+            if any_skill_filters and not any(_skill_matches(skill_blob, skill_tags, sk, exact_skills, detected_skills) for sk in any_skill_filters): continue
+            if excluded_skill_filters and any(_skill_matches(skill_blob, skill_tags, sk, exact_skills, detected_skills) for sk in excluded_skill_filters): continue
         score, reasons, components = score_opportunity(
             {"title": r["title"], "description": r["description"], "skills": skill_list,
              "budget": r["budget"], "proposal_count": r["proposal_count"], "age_days": r["age_days"]},

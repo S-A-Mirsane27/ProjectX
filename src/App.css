@@ -344,6 +344,44 @@
 .px-pager { display: flex; align-items: center; justify-content: center; gap: 14px; color: var(--c-text-2); font-size: 14px; }
 .px-pager .px-btn { min-height: 38px; padding: 0 16px; }
 
+/* ============ جست‌وجوی زبان طبیعی ============ */
+.px-nl { margin-bottom: 18px; padding: 16px; background: var(--c-card); border: 1px solid var(--c-line); border-radius: var(--radius-md); }
+.px-nl__head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.px-nl__badge { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 12px; background: var(--c-soft); color: var(--c-primary); }
+.px-nl__head h2 { font-size: 16.5px; font-weight: 800; }
+.px-nl__head p { margin-top: 2px; color: var(--c-text-2); font-size: 13.5px; line-height: 1.8; }
+.px-nl__form { position: relative; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 5px 6px; background: var(--c-surface-2); border: 1.5px solid var(--c-line); border-radius: 14px; transition: border-color .15s, background .15s, box-shadow .15s; }
+.px-nl__form:focus-within { background: var(--c-card); border-color: var(--c-action); box-shadow: 0 0 0 4px var(--c-soft); }
+.px-nl__icon { flex: none; margin-inline-start: 10px; color: var(--c-text-2); }
+.px-nl__form input { flex: 1; min-width: 0; height: 42px; border: 0; background: transparent; outline: none; font-size: 15px; }
+.px-nl__submit { display: inline-flex; align-items: center; gap: 6px; height: 42px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--c-action); color: #fff; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.px-nl__submit:hover:not(:disabled) { background: var(--c-primary); }
+.px-nl__submit:disabled { opacity: .7; cursor: progress; }
+.px-nl__clear { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border: 0; border-radius: 10px; background: transparent; color: var(--c-text-2); }
+.px-nl__clear:hover { background: var(--c-faint); color: var(--c-danger); }
+.px-nl__spin { animation: px-spin 1s linear infinite; }
+@keyframes px-spin { to { transform: rotate(360deg); } }
+.px-nl__examples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; color: var(--c-text-2); font-size: 13px; }
+.px-nl__alert { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.8; }
+.px-nl__alert > .px-icon { flex: none; margin-top: 3px; }
+.px-nl__alert .px-linkbtn { margin-inline-start: auto; flex: none; }
+.px-nl__alert--error { background: var(--c-danger-soft); color: var(--c-danger); }
+.px-nl__alert--warn { background: var(--c-warn-soft); color: #8A6400; }
+:root[data-theme='dark'] .px-nl__alert--warn { color: #F2B72A; }
+.px-nl__alert p { margin-top: 2px; }
+.px-nl__preview { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--c-line); }
+.px-nl__preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.px-nl__preview-head h3 { font-size: 14.5px; font-weight: 700; }
+.px-nl__confidence { padding: 2px 10px; border-radius: 999px; background: var(--c-soft); color: var(--c-primary); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.px-nl__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.px-nl__notes { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; color: var(--c-text-2); font-size: 13px; }
+.px-nl__notes li { display: flex; align-items: flex-start; gap: 6px; }
+.px-nl__notes .px-icon { color: var(--c-action); margin-top: 3px; flex: none; }
+.px-nl__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.px-nl__applied { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--c-primary); font-weight: 600; font-size: 13.5px; }
+.px-nl__fallback { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 12px; color: var(--c-text-2); font-size: 12.5px; }
+.px-nl__fallback .px-icon { color: var(--c-action); }
+
 /* ============ انیمیشن‌ها ============ */
 @keyframes px-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes px-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
