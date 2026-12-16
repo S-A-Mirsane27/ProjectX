@@ -1,4 +1,5 @@
 import hashlib, json, os, re, secrets
+from functools import lru_cache
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -13,6 +14,7 @@ import categories
 import rate_limit
 import security
 import search_parser
+import skill_extraction
 from connectors import connector_ponisha, connector_karlancer, connector_parscoders
 
 app = FastAPI(title="ProjectX - Freelance Opportunity Radar", version="2.0.0")
@@ -121,126 +123,379 @@ def _contains_term(text, term):
     return term in text
 
 
+def _search_terms(text):
+    """عبارت آزاد را به ترم‌های نرمال تبدیل می‌کند (منطق AND قابل پیش‌بینی).
+
+    اگر کل عبارت یک نام/alias مهارت باشد (مثل «ری‌اکت»)، به‌جای تقسیم حرف‌به‌حرف
+    با واژگان مهارت تطبیق داده می‌شود تا شکل فارسی/انگلیسی و نیم‌فاصله هر دو
+    پیدا شوند و React با React Native یا Java با JavaScript قاطی نشود.
+    """
+    normalized = categories.normalize(text)
+    canonical = search_parser.canonical_skill(normalized)
+    if canonical:
+        return [("skill", canonical)]
+    return [
+        ("word", token)
+        for token in re.split(r"[\s,;:.!?()\[\]{}\"'`«»]+", normalized)
+        if len(token) >= 2
+    ]
+
+
+def _search_term_matches(text, term, detected=None):
+    kind, value = term
+    if kind == "skill":
+        return search_parser.text_has_skill(text, value, detected)
+    return _contains_term(text, value)
+
+
 def _skill_forms(skill):
     normalized = _norm_text(skill)
     return _SKILL_ALIASES.get(normalized, (normalized,))
 
 
-def _skill_matches(blob, tags, skill, exact=False, detected=None):
-    """تطبیق یک مهارت با متن فرصت یا تگ‌های مهارت آن (بدون SQL).
+EVIDENCE_STRENGTH = {"tag": 1.0, "title": 0.9, "description": 0.55, "category": 0.3}
+RELATED_FACTOR = 0.6
+EVIDENCE_LABELS = {
+    "tag": "تگ رسمی منبع", "title": "عنوان پروژه", "description": "توضیحات پروژه",
+    "category": "هم‌دسته‌بودن با مهارت",
+}
 
-    فقط فیلترهای زبان طبیعی از واژگان گسترده‌ی parser استفاده می‌کنند تا
-    امتیازدهی قبلی پروفایل و فیلتر قدیمی ``skill`` بدون تغییر بمانند.
+
+@lru_cache(maxsize=2048)
+def _normalized_forms(normalized_skill):
+    forms = search_parser.skill_forms(normalized_skill) or _SKILL_ALIASES.get(normalized_skill, (normalized_skill,))
+    return tuple(categories.normalize(form) for form in forms if form)
+
+
+def _make_ctx(title, description, tags, meta_json="[]"):
+    """متن‌های نرمال‌شده‌ی یک فرصت برای سنجش شاهد مهارت (بدون SQL)."""
+    try:
+        meta = json.loads(meta_json or "[]")
+    except (TypeError, ValueError):
+        meta = []
+    tag_list = [categories.normalize(tag) for tag in tags if tag]
+    return {
+        "tags": tag_list,
+        "tags_text": " ، ".join(tag_list),
+        "meta_tags": {m.get("name") for m in meta if isinstance(m, dict) and m.get("source") == "tag"},
+        "title": categories.normalize(title or ""),
+        "desc": categories.normalize((description or "")[:700]),
+        "title_det": None, "desc_det": None, "tags_det": None,
+        "title_skills": None, "desc_skills": None, "tags_skills": None,
+    }
+
+
+def _ctx_tag_skills(ctx):
+    """مهارت‌های متعارفِ موجود در متن تگ‌های رسمی (تگ، شاهد صریح است؛ بدون فیلتر ابهام)."""
+    if ctx["tags_skills"] is None:
+        ctx["tags_skills"] = {canonical for _, _, canonical in _ctx_detected(ctx, "tags")}
+    return ctx["tags_skills"]
+
+
+def _ctx_skills(ctx, field):
+    """مهارت‌های متعارفِ ذکرشده‌ی مثبت و غیرمبهم در عنوان/توضیحات (یک‌بار محاسبه)."""
+    key = f"{field}_skills"
+    if ctx[key] is None:
+        ctx[key] = skill_extraction.free_text_skills(ctx[field])
+    return ctx[key]
+
+
+def _ctx_detected(ctx, field):
+    key = f"{field}_det"
+    if ctx[key] is None:
+        ctx[key] = search_parser.detect_skills(ctx["tags_text" if field == "tags" else field])
+    return ctx[key]
+
+
+def _skill_level(ctx, skill, exact=False):
+    """قوی‌ترین شاهد *مثبت* یک مهارت: tag | title | description | None.
+
+    - tag: برابری با تگ رسمی منبع (یا مهارت استاندارد برگرفته از تگ).
+    - exact فقط شاهد tag را می‌پذیرد.
+    - ذکر منفی («بدون X») شاهد نیست و نبود اطلاعات هم شاهد منفی نیست.
     """
     normalized = _norm_text(skill)
-    forms = search_parser.skill_forms(normalized) or _SKILL_ALIASES.get(normalized, (normalized,))
-    forms = [categories.normalize(form) for form in forms if form]
+    forms = _normalized_forms(normalized)
     if not forms:
-        return False
+        return None
+    canonical = search_parser.canonical_skill(normalized)
+    if any(tag in forms for tag in ctx["tags"]) or (canonical and canonical in ctx["meta_tags"]):
+        return "tag"
     if exact:
-        return any(tag in forms for tag in tags)
-    if any(tag in forms for tag in tags):
-        return True
-    return search_parser.text_has_skill(blob, normalized, detected)
+        return None
+    if canonical and ctx["tags_text"] and canonical in _ctx_tag_skills(ctx):
+        return "tag"
+    if not canonical and ctx["tags_text"] and search_parser.text_has_skill_positive(ctx["tags_text"], normalized, _ctx_detected(ctx, "tags")):
+        return "tag"
+    if canonical:
+        # مهارت‌های واژگان استاندارد: ذکر مثبت و غیرمبهم (نه «نود درصد»، نه «بدون X»).
+        if ctx["title"] and canonical in _ctx_skills(ctx, "title"):
+            return "title"
+        if ctx["desc"] and canonical in _ctx_skills(ctx, "desc"):
+            return "description"
+        return None
+    if ctx["title"] and search_parser.text_has_skill_positive(ctx["title"], normalized, _ctx_detected(ctx, "title")):
+        return "title"
+    if ctx["desc"] and search_parser.text_has_skill_positive(ctx["desc"], normalized, _ctx_detected(ctx, "desc")):
+        return "description"
+    return None
+
+
+def _skill_filter_evidence(ctx, skill, exact=False, category="", allow_category=True):
+    """بهترین شاهد یک فیلتر مهارت با احتساب خانواده‌ی کنترل‌شده؛ None اگر شاهدی نیست.
+
+    - exact_skills فقط برابری تگ را می‌سنجد و توسعه‌ی معنایی را دور می‌زند.
+    - در حالت عادی مهارت پایه، فریم‌ورک‌های همان خانواده را هم می‌گیرد (Python → Django)
+      ولی با ضریب ``RELATED_FACTOR`` تا شاهد ضعیف‌تر از مهارت اصلی امتیاز کامل نگیرد.
+    - برای مهارت‌های حوزه‌ای (مثل طراحی گرافیک) دسته‌بندی محاسبه‌شده شاهد اضافی
+      (ضعیف) است؛ برای NOT استفاده نمی‌شود تا «بدون فتوشاپ» همه‌ی طراحی‌ها را حذف نکند.
+    """
+    candidates = (skill,) if exact else search_parser.related_skills(skill)
+    best = None
+    for index, candidate in enumerate(candidates):
+        level = _skill_level(ctx, candidate, exact)
+        if not level:
+            continue
+        related = index > 0
+        strength = EVIDENCE_STRENGTH[level] * (RELATED_FACTOR if related else 1.0)
+        if best is None or strength > best["strength"]:
+            best = {"level": level, "strength": strength, "via": candidate, "related": related}
+    if best is None and not exact and allow_category:
+        canonical = search_parser.canonical_skill(skill)
+        if canonical and category and category in categories.skill_categories(canonical):
+            best = {"level": "category", "strength": EVIDENCE_STRENGTH["category"], "via": canonical, "related": False}
+    return best
+
+
+def _skill_reason(skill, evidence):
+    if evidence["related"]:
+        label = f"فناوری مرتبط: {evidence['via']} (از خانواده‌ی {skill})"
+    else:
+        label = f"مهارت اصلی: {skill}"
+    return {
+        "type": "skill", "label": label,
+        "details": EVIDENCE_LABELS[evidence["level"]],
+        "strength": round(evidence["strength"] * 100),
+    }
+
+
+def _dedupe_text_key(item):
+    """کلید متنی یکسان‌سازی آگهی تکراری میان منابع مختلف (عنوان + توضیح)."""
+    title = re.sub(r"\s+", " ", categories.normalize(item.get("title") or "")).strip()
+    desc = re.sub(r"\s+", " ", categories.normalize(item.get("description") or "")).strip()[:240]
+    if title and desc:
+        return (title, desc)
+    return None
+
+
+def _dedupe_url_key(item):
+    """کلید یکسان‌سازی بر اساس URL (بدون میزبان www و اسلش انتهایی)."""
+    url = str(item.get("url") or "").strip()
+    if not url:
+        return None
+    parsed = urlparse(url)
+    host = parsed.netloc.lower().removeprefix("www.")
+    path = parsed.path.rstrip("/")
+    return host + path
+
+
+def _result_richness(item):
+    return (
+        1 if item.get("budget_value") is not None else 0,
+        len(item.get("skills") or []),
+        1 if item.get("proposal_count") is not None else 0,
+        1 if item.get("age_days") is not None else 0,
+        item.get("score") or 0,
+        item.get("id") or 0,
+    )
+
+
+def _dedupe_results(results):
+    """تکراری‌های واقعی را حذف می‌کند و آگهی‌های مستقل را نگه می‌دارد.
+
+    - URL یکسان همیشه تکراری است.
+    - عنوان و توضیح یکسان از «دو منبع مختلف» یک پروژه‌ی تجمیعی است و فقط
+      غنی‌ترین ردیف نگه داشته می‌شود.
+    - دو آگهی مستقل با URL متفاوت از یک منبع (مثلاً پروژه‌های جدا با عنوان
+      کوتاه یکسان) حذف نمی‌شوند.
+    """
+    unique = []
+    seen_urls = set()
+    for item in results:
+        url_key = _dedupe_url_key(item)
+        if url_key:
+            if url_key in seen_urls:
+                continue
+            seen_urls.add(url_key)
+        unique.append(item)
+
+    groups = {}
+    for item in unique:
+        text_key = _dedupe_text_key(item)
+        if text_key:
+            groups.setdefault(text_key, []).append(item)
+
+    dropped = set()
+    for items in groups.values():
+        sources = {item.get("source") for item in items}
+        if len(sources) <= 1:
+            continue
+        best = max(items, key=_result_richness)
+        for item in items:
+            if item is not best:
+                dropped.add(id(item))
+    return [item for item in unique if id(item) not in dropped]
+
+
+SCORE_WEIGHTS = {"fit": 0.70, "freshness": 0.12, "competition": 0.10, "budget": 0.08}
+FIT_PARTS = {"skills": 55, "keywords": 25, "role": 20}
+
+
+def _tier(value, steps):
+    """steps: [(upper_bound_exclusive, score), ...] + پایان با امتیاز بیشینه."""
+    for bound, score in steps:
+        if value < bound:
+            return score
+    return steps[-1][1]
+
+
+def _freshness_component(age):
+    if age is None:
+        return None, "زمان انتشار مشخص نبود؛ در امتیاز لحاظ نشد."
+    for limit, value in ((1, 100), (3, 90), (7, 75), (14, 50), (21, 25)):
+        if age <= limit:
+            return value, f"{age} روز"
+    return 0, f"{age} روز"
+
+
+def _competition_component(proposals):
+    if proposals is None:
+        return None, "تعداد پیشنهاد مشخص نبود؛ در امتیاز لحاظ نشد."
+    if proposals <= 5:
+        return 100, f"{proposals} پیشنهاد؛ رقابت کم"
+    if proposals <= 10:
+        return 80, f"{proposals} پیشنهاد؛ رقابت نسبتاً کم"
+    if proposals <= 20:
+        return 60, f"{proposals} پیشنهاد؛ رقابت متوسط"
+    if proposals <= 40:
+        return 35, f"{proposals} پیشنهاد؛ رقابت بالا"
+    return 15, f"{proposals} پیشنهاد؛ رقابت بسیار بالا"
+
+
+def _budget_component(value):
+    if value is None:
+        return None, "بودجه نامشخص؛ در امتیاز لحاظ نشد."
+    if value < 300_000:
+        return 25, f"{value:,} تومان؛ بودجه پایین"
+    if value < 1_000_000:
+        return 45, f"{value:,} تومان"
+    if value < 3_000_000:
+        return 65, f"{value:,} تومان"
+    if value < 8_000_000:
+        return 85, f"{value:,} تومان"
+    return 100, f"{value:,} تومان؛ بودجه بالا"
 
 
 def score_opportunity(item, skills, keywords, specialty=""):
-    """
-    Fit score measures project relevance (0-100), not the number of profile skills
-    mentioned. Priority then combines fit (75%), freshness (15%), and competition (10%).
+    """امتیاز اولویت ۰ تا ۱۰۰؛ شفاف، قابل توضیح و بدون وابستگی به سرویس بیرونی.
+
+    تناسب (fit، وزن ۷۰٪) = مهارت‌ها (حداکثر ۵۵) + کلیدواژه‌ها (۲۵) + تخصص/عنوان (۲۰):
+    - مهارت پروفایل با شاهد تگ رسمی ۱٫۰، عنوان ۰٫۹، توضیحات ۰٫۵۵ امتیاز می‌گیرد و
+      فناوری هم‌خانواده (مثلاً Django برای Python) فقط ۶۰٪ همان مقدار.
+    - کلیدواژه‌ی موجود در عنوان کامل و فقط در توضیحات نصف امتیاز دارد.
+    زمینه (۳۰٪) = تازگی ۱۲٪ + رقابت ۱۰٪ + بودجه ۸٪. مؤلفه‌ای که داده‌اش ناموجود است
+    نه امتیاز مثبت می‌گیرد نه منفی: از میانگین حذف می‌شود. برای اینکه پروژه‌ی ناقص
+    بی‌دلیل بالاتر از پروژه‌ی کامل نیاید، نتیجه در ضریب اطمینان ۰٫۹ تا ۱٫۰
+    (متناسب با کامل بودن داده‌ی زمینه) ضرب می‌شود و دلیلش نمایش داده می‌شود.
     """
     title = _norm_text(item.get("title"))
     description = _norm_text(item.get("description"))
     source_skills = [_norm_text(x) for x in (item.get("skills") or []) if _norm_text(x)]
-    full_text = _norm_text(" ".join([title, description, " ".join(source_skills)]))
     profile_skills = [_norm_text(x) for x in skills if _norm_text(x)]
     profile_keywords = [_norm_text(x) for x in keywords if _norm_text(x)]
+    ctx = _make_ctx(item.get("title"), item.get("description"), item.get("skills") or [], item.get("skills_meta_json") or "[]")
 
-    matched_skills = []
-    skill_weight = 0.0
+    matched_skills, strengths = [], []
     for skill in profile_skills:
-        forms = _skill_forms(skill)
-        tag_match = any(
-            _contains_term(tag, form) or _norm_text(tag) in forms
-            for tag in source_skills for form in forms
-        )
-        text_match = any(_contains_term(full_text, form) for form in forms)
-        if tag_match or text_match:
-            matched_skills.append(skill)
-            # Skill tags from the source are stronger evidence than a mention in prose.
-            skill_weight += 1.0 if tag_match else 0.8
+        evidence = _skill_filter_evidence(ctx, skill, False, "", allow_category=False)
+        if evidence:
+            strengths.append(evidence["strength"])
+            matched_skills.append(
+                f"{skill} ({EVIDENCE_LABELS[evidence['level']]}" + (f"، مرتبط: {evidence['via']})" if evidence["related"] else ")")
+            )
+    top = sorted(strengths, reverse=True)[:2]
+    skill_component = min(FIT_PARTS["skills"], round(FIT_PARTS["skills"] * sum(top) / max(1, min(2, len(profile_skills)))))
 
-    # One relevant skill can represent a good match; do not divide by every
-    # unrelated skill in the user's profile. Two matches reach the skill cap.
-    skill_component = min(65, round(65 * skill_weight / max(1, min(2, len(profile_skills)))))
-
-    matched_keywords = [kw for kw in profile_keywords if _contains_term(full_text, kw)]
-    keyword_denominator = max(1, min(3, len(profile_keywords)))
-    keyword_component = min(20, round(20 * len(matched_keywords) / keyword_denominator))
+    keyword_hits, keyword_value = [], 0.0
+    tags_text = " ".join(source_skills)
+    for kw in profile_keywords:
+        if _contains_term(title, kw) or _contains_term(tags_text, kw):
+            keyword_value += 1.0
+            keyword_hits.append(kw)
+        elif _contains_term(description, kw):
+            keyword_value += 0.5
+            keyword_hits.append(kw)
+    keyword_component = min(FIT_PARTS["keywords"], round(FIT_PARTS["keywords"] * keyword_value / max(1, min(3, len(profile_keywords)))))
 
     specialty = _norm_text(specialty)
-    role_component = 0
+    role_value = 0.0
     if specialty and specialty not in ("برنامه نویس وب", "برنامه‌نویس وب"):
-        role_terms = [x for x in re.split(r"[,،\s]+", specialty) if len(x) >= 2]
-        if any(_contains_term(title, x) or _contains_term(description, x) for x in role_terms):
-            role_component = 15
+        terms = [x for x in re.split(r"[,،\s]+", specialty) if len(x) >= 2]
+        if any(_contains_term(title, x) for x in terms):
+            role_value = 1.0
+        elif any(_contains_term(description, x) for x in terms):
+            role_value = 0.5
     else:
         web_terms = ("react", "javascript", "python", "fastapi", "wordpress", "وردپرس",
                      "وب", "سایت", "برنامه نویس", "برنامه‌نویس", "فروشگاه")
         if any(_contains_term(title, x) for x in web_terms):
-            role_component = 15
+            role_value = 1.0
+        elif any(_contains_term(description, x) for x in web_terms):
+            role_value = 0.4
+    role_component = round(FIT_PARTS["role"] * role_value)
 
     fit_score = max(0, min(100, skill_component + keyword_component + role_component))
 
-    age = item.get("age_days")
-    if age is None:
-        freshness_component = 50
-        freshness_detail = "زمان انتشار مشخص نبود؛ امتیاز خنثی."
-    elif age <= 1:
-        freshness_component, freshness_detail = 100, f"{age} روز"
-    elif age <= 3:
-        freshness_component, freshness_detail = 90, f"{age} روز"
-    elif age <= 7:
-        freshness_component, freshness_detail = 75, f"{age} روز"
-    elif age <= 14:
-        freshness_component, freshness_detail = 50, f"{age} روز"
-    elif age <= 21:
-        freshness_component, freshness_detail = 25, f"{age} روز"
-    else:
-        freshness_component, freshness_detail = 0, f"{age} روز"
+    fresh_score, fresh_detail = _freshness_component(item.get("age_days"))
+    comp_score, comp_detail = _competition_component(item.get("proposal_count"))
+    budget_value = item.get("budget_value")
+    if budget_value is None:
+        budget_value = _budget_value(item.get("budget"))
+    budget_score, budget_detail = _budget_component(budget_value)
 
-    proposals = item.get("proposal_count")
-    if proposals is None:
-        competition_component = 50
-        competition_detail = "تعداد پیشنهاد مشخص نبود؛ امتیاز خنثی."
-    elif proposals <= 5:
-        competition_component, competition_detail = 100, f"{proposals} پیشنهاد؛ رقابت کم"
-    elif proposals <= 10:
-        competition_component, competition_detail = 80, f"{proposals} پیشنهاد؛ رقابت نسبتاً کم"
-    elif proposals <= 20:
-        competition_component, competition_detail = 60, f"{proposals} پیشنهاد؛ رقابت متوسط"
-    elif proposals <= 40:
-        competition_component, competition_detail = 35, f"{proposals} پیشنهاد؛ رقابت بالا"
-    else:
-        competition_component, competition_detail = 15, f"{proposals} پیشنهاد؛ رقابت بسیار بالا"
+    context = {"freshness": fresh_score, "competition": comp_score, "budget": budget_score}
+    known_weight = sum(SCORE_WEIGHTS[name] for name, value in context.items() if value is not None)
+    context_total = sum(SCORE_WEIGHTS[name] * value for name, value in context.items() if value is not None)
+    raw = (fit_score * SCORE_WEIGHTS["fit"] + context_total) / (SCORE_WEIGHTS["fit"] + known_weight)
+    context_weight = 1 - SCORE_WEIGHTS["fit"]
+    completeness = known_weight / context_weight
+    confidence = round(0.9 + 0.1 * completeness, 3)
+    priority_score = max(0, min(100, round(raw * confidence)))
 
-    priority_score = round(fit_score * 0.75 + freshness_component * 0.15 + competition_component * 0.10)
     reasons = [
-        {"points": skill_component, "label": "تطابق مهارت‌ها (تناسب)", "details": ", ".join(matched_skills) or "مهارتی از پروفایل تطبیق نیافت"},
-        {"points": keyword_component, "label": "تطابق کلیدواژه‌ها (تناسب)", "details": ", ".join(matched_keywords) or "کلیدواژه‌ای تطبیق نیافت"},
+        {"points": skill_component, "label": "تطابق مهارت‌ها (تناسب)", "details": "، ".join(matched_skills) or "مهارتی از پروفایل تطبیق نیافت"},
+        {"points": keyword_component, "label": "تطابق کلیدواژه‌ها (تناسب)", "details": ", ".join(keyword_hits) or "کلیدواژه‌ای تطبیق نیافت"},
         {"points": role_component, "label": "تناسب تخصص/عنوان", "details": specialty or "برنامه‌نویسی وب"},
-        {"points": freshness_component, "label": "تازگی (اولویت)", "details": freshness_detail},
-        {"points": competition_component, "label": "رقابت (اولویت)", "details": competition_detail},
-        {"points": 0, "label": "بودجه", "details": item.get("budget") or "بودجه نامشخص؛ در تناسب مهارتی دخالت ندارد"},
+        {"points": fresh_score or 0, "label": "تازگی (اولویت)", "details": fresh_detail},
+        {"points": comp_score or 0, "label": "رقابت (اولویت)", "details": comp_detail},
+        {"points": budget_score or 0, "label": "بودجه (اولویت)", "details": budget_detail},
     ]
+    missing = [label for label, value in (("زمان انتشار", fresh_score), ("تعداد پیشنهاد", comp_score), ("بودجه", budget_score)) if value is None]
+    if missing:
+        reasons.append({
+            "points": 0, "label": "اطلاعات ناقص",
+            "details": f"{'، '.join(missing)} در منبع مشخص نبود و در امتیاز لحاظ نشد؛ ضریب اطمینان {confidence}",
+        })
     components = {
         "fit_score": fit_score, "skill_score": skill_component,
         "keyword_score": keyword_component, "role_score": role_component,
-        "freshness_score": freshness_component, "competition_score": competition_component,
-        "priority_score": priority_score,
-        "weights": {"fit": 75, "freshness": 15, "competition": 10},
+        "freshness_score": fresh_score, "competition_score": comp_score, "budget_score": budget_score,
+        "priority_score": priority_score, "confidence": confidence,
+        "missing": missing,
+        "weights": {"fit": 70, "freshness": 12, "competition": 10, "budget": 8},
     }
     return priority_score, reasons, components
+
 
 @app.get("/api/health")
 def health():
@@ -391,81 +646,123 @@ def update_profile(p:ProfileUpdateInput,user=Depends(auth_user)):
     conn=database.get_connection(); conn.execute("UPDATE users SET name=?,specialty=?,skills=?,keywords=? WHERE id=?",(p.name.strip(),p.specialty.strip(),p.skills,p.keywords,user["id"])); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(user["id"],)).fetchone(); conn.close(); return user_public(row)
 
 CONNECTORS={"ponisha":connector_ponisha.fetch_projects,"karlancer":connector_karlancer.fetch_projects,"parscoders":connector_parscoders.fetch_projects}
+
+
+def _opt_int(value):
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _store_item(conn, key, item):
+    """یک آیتم کانکتور را بدون از دست دادن داده‌ی معتبر قبلی ذخیره می‌کند.
+
+    - مقدار ناموجود (None) هرگز جایگزین مقدار معتبر قبلی نمی‌شود.
+    - ``proposal_count`` فقط وقتی تغییر می‌کند که منبع مقدار صریح داده باشد (۰ هم معتبر است).
+    - مهارت‌های استاندارد (با منبع و روش استخراج) همراه ردیف ذخیره می‌شوند.
+    """
+    title = str(item.get("title") or "").strip()
+    url = urlparse(item.get("url") or "")._replace(fragment="").geturl()
+    if not title or not url:
+        return "skipped"
+    project_id = item.get("source_project_id") or url or item.get("content_hash")
+    like = item.get("match_url_like")
+    old = conn.execute(
+        "SELECT * FROM opportunities WHERE source=? AND (source_project_id=? OR url=? OR (? IS NOT NULL AND url LIKE ?)) "
+        "ORDER BY (source_project_id=?) DESC, id LIMIT 1",
+        (key, project_id, url, like, like, project_id),
+    ).fetchone()
+
+    old_skills = json.loads(old["skills"] or "[]") if old else []
+    skills = [str(s) for s in (item.get("skills") or []) if str(s).strip()] or old_skills
+    description = str(item.get("description") or "").strip() or (old["description"] if old else "")
+
+    new_budget_type = item.get("budget_type") or ("unknown" if str(item.get("budget") or "نامشخص") == "نامشخص" else "max_only")
+    budget_text = item.get("budget") or "نامشخص"
+    budget_min, budget_max, budget_type = _opt_int(item.get("budget_min")), _opt_int(item.get("budget_max")), new_budget_type
+    if budget_type == "unknown" and old and _budget_value(old["budget"]) is not None:
+        budget_text, budget_type = old["budget"], old["budget_type"] if old["budget_type"] not in (None, "unknown") else "max_only"
+        budget_min, budget_max = old["budget_min"], old["budget_max"] if old["budget_max"] is not None else _budget_value(old["budget"])
+
+    proposals = _opt_int(item.get("proposal_count"))
+    proposals_changed = proposals is not None
+    if proposals is None and old:
+        proposals = old["proposal_count"]
+
+    def keep(name):
+        return item.get(name) if item.get(name) is not None else (old[name] if old else None)
+
+    skills_meta = skill_extraction.extract(title, description, skills)
+    fingerprint = json.dumps({
+        "title": title, "description": description, "budget": budget_text,
+        "skills": skills, "proposal_count": proposals,
+    }, ensure_ascii=False, sort_keys=True)
+    content_hash = hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()
+    raw_json = json.dumps(item.get("raw_data") or {}, ensure_ascii=False, sort_keys=True, default=str)
+    fields_json = json.dumps(item.get("source_fields") or {}, ensure_ascii=False, sort_keys=True, default=str)
+    meta_json = json.dumps(skills_meta, ensure_ascii=False)
+    published = item.get("published_text", "") or ""
+
+    if old:
+        conn.execute(
+            """UPDATE opportunities SET title=?,description=?,url=?,skills=?,budget=?,budget_min=?,budget_max=?,
+               budget_type=?,proposal_count=?,
+               proposal_count_updated_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE proposal_count_updated_at END,
+               age_days=?,content_hash=?,raw_data_json=?,source_fields_json=?,source_last_published_text=?,
+               source_updated_at=?,source_created_at=?,deadline=?,project_type=?,skills_meta_json=?,
+               last_seen_at=CURRENT_TIMESTAMP,
+               updated_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE updated_at END WHERE id=?""",
+            (title, description, url, json.dumps(skills, ensure_ascii=False), budget_text, budget_min, budget_max,
+             budget_type, proposals, 1 if proposals_changed else 0, item.get("age_days"), content_hash, raw_json,
+             fields_json, published, item.get("source_updated_at", ""), keep("source_created_at"),
+             keep("deadline"), keep("project_type"), meta_json,
+             1 if old["content_hash"] != content_hash else 0, old["id"]),
+        )
+        return "updated" if old["content_hash"] != content_hash else "seen"
+    conn.execute(
+        """INSERT INTO opportunities(source,source_project_id,title,description,url,skills,budget,budget_min,
+           budget_max,budget_type,proposal_count,proposal_count_updated_at,age_days,content_hash,raw_data_json,
+           source_fields_json,source_last_published_text,source_updated_at,source_created_at,deadline,
+           project_type,skills_meta_json)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ? THEN CURRENT_TIMESTAMP END,?,?,?,?,?,?,?,?,?,?)""",
+        (key, project_id, title, description, url, json.dumps(skills, ensure_ascii=False), budget_text,
+         budget_min, budget_max, budget_type, proposals, 1 if proposals_changed else 0, item.get("age_days"),
+         content_hash, raw_json, fields_json, published, item.get("source_updated_at", ""),
+         item.get("source_created_at"), item.get("deadline"), item.get("project_type"), meta_json),
+    )
+    return "new"
+
+
 @app.post("/api/agent/run")
 async def run_collectors(source:str="all",demo:bool=False,user=Depends(admin_user)):
     selected=list(CONNECTORS) if source=="all" else [source]
     if any(s not in CONNECTORS for s in selected): raise HTTPException(400,"منبع نامعتبر است.")
     overall=[]
     for key in selected:
-        if demo and key=="ponisha": items=connector_ponisha.get_demo_projects(); error=""
-        else: items,error=await CONNECTORS[key](limit=250,max_days=21)
-        conn=database.get_connection(); new=updated=0
-        for item in items:
-            item.setdefault("source", key)
-            item.setdefault("skills", [])
-            item.setdefault("budget", "نامشخص")
-            item.setdefault("proposal_count", None)
-            item.setdefault("age_days", None)
-            item.setdefault("source_project_id", item.get("url") or item.get("content_hash"))
-            canonical = urlparse(item.get("url") or "")
-            item["url"] = canonical._replace(fragment="").geturl()
-            if not item.get("title") or not item.get("url"):
-                continue
-
-            fingerprint_fields = {
-                "title": item.get("title"),
-                "description": item.get("description", ""),
-                "budget": item.get("budget"),
-                "skills": item.get("skills") or [],
-                "proposal_count": item.get("proposal_count"),
-            }
-            item["content_hash"] = hashlib.sha256(
-                json.dumps(fingerprint_fields, ensure_ascii=False, sort_keys=True).encode("utf-8")
-            ).hexdigest()
-            raw_data = item.get("raw_data") or {}
-            source_fields = item.get("source_fields") or {}
-            raw_json = json.dumps(raw_data, ensure_ascii=False, sort_keys=True)
-            fields_json = json.dumps(source_fields, ensure_ascii=False, sort_keys=True)
-            old = conn.execute(
-                "SELECT id,content_hash FROM opportunities WHERE source=? AND (source_project_id=? OR url=?)",
-                (key, item["source_project_id"], item["url"])
-            ).fetchone()
-            values = (
-                item["title"], item.get("description", ""), item["url"],
-                json.dumps(item["skills"], ensure_ascii=False), item["budget"],
-                item.get("proposal_count"), item.get("age_days"), item["content_hash"],
-                raw_json, fields_json, item.get("published_text", ""), item.get("source_updated_at", "")
-            )
-            if old:
-                if old["content_hash"] != item["content_hash"]:
-                    conn.execute(
-                        """UPDATE opportunities SET title=?,description=?,url=?,skills=?,budget=?,
-                        proposal_count=?,age_days=?,content_hash=?,raw_data_json=?,source_fields_json=?,
-                        source_last_published_text=?,source_updated_at=?,last_seen_at=CURRENT_TIMESTAMP,
-                        updated_at=CURRENT_TIMESTAMP WHERE id=?""",
-                        (*values, old["id"])
-                    )
-                    updated += 1
-                else:
-                    conn.execute(
-                        """UPDATE opportunities SET age_days=?,raw_data_json=?,source_fields_json=?,
-                        source_last_published_text=?,source_updated_at=?,last_seen_at=CURRENT_TIMESTAMP
-                        WHERE id=?""",
-                        (item.get("age_days"), raw_json, fields_json, item.get("published_text", ""),
-                         item.get("source_updated_at", ""), old["id"])
-                    )
-            else:
-                conn.execute(
-                    """INSERT INTO opportunities(source,source_project_id,title,description,url,skills,
-                    budget,proposal_count,age_days,content_hash,raw_data_json,source_fields_json,
-                    source_last_published_text,source_updated_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (key, item["source_project_id"], *values)
-                )
-                new += 1
-        status="success" if not error else "warning"
-        conn.execute("INSERT INTO agent_runs(source,status,items_found,items_new,items_updated,error_message) VALUES(?,?,?,?,?,?)",(key,status,len(items),new,updated,error)); conn.commit(); conn.close()
-        overall.append({"source":key,"status":status,"items_found":len(items),"items_new":new,"items_updated":updated,"error":error})
+        try:
+            if demo and key=="ponisha": items=connector_ponisha.get_demo_projects(); error=""
+            else: items,error=await CONNECTORS[key](limit=250,max_days=21)
+        except Exception as exc:
+            # خطای یک منبع نباید تجمیع بقیه‌ی منابع را متوقف کند.
+            items, error = [], f"خطای اجرای منبع: {type(exc).__name__}: {exc}"
+        conn=database.get_connection(); new=updated=failed=0
+        try:
+            for item in items:
+                try:
+                    outcome = _store_item(conn, key, item)
+                except Exception as exc:
+                    # یک آیتم خراب نباید ذخیره‌ی بقیه را متوقف کند.
+                    failed += 1
+                    error = (error + "; " if error else "") + f"آیتم نامعتبر نادیده گرفته شد ({type(exc).__name__})" if failed == 1 else error
+                    continue
+                if outcome == "new": new += 1
+                elif outcome == "updated": updated += 1
+            status="success" if not error else "warning"
+            conn.execute("INSERT INTO agent_runs(source,status,items_found,items_new,items_updated,error_message) VALUES(?,?,?,?,?,?)",(key,status,len(items),new,updated,error)); conn.commit()
+        finally:
+            conn.close()
+        overall.append({"source":key,"status":status,"items_found":len(items),"items_new":new,"items_updated":updated,"items_failed":failed,"error":error,"stats":getattr(items,"stats",{})})
     return {"results":overall,"items_found":sum(x["items_found"] for x in overall),"items_new":sum(x["items_new"] for x in overall)}
 
 def _budget_value(text):
@@ -520,6 +817,17 @@ def search_parse(p: SearchParseInput, user=Depends(auth_user)):
         raise HTTPException(503, "سرویس تحلیل زبان طبیعی در حال حاضر غیرفعال است.")
 
 
+NON_PROJECT_TITLES = ("پاداش برای مجری", "پروژه مخفی")
+
+
+def _row_budget_range(row):
+    """(کف، سقف) بودجه‌ی یک ردیف؛ ستون‌های ساختاریافته اولویت دارند و بعد متن قدیمی."""
+    text_value = _budget_value(row["budget"])
+    high = row["budget_max"] if row["budget_max"] else text_value
+    low = row["budget_min"] if row["budget_min"] else high
+    return low, high
+
+
 @app.get("/api/opportunities")
 def opportunities(state: str = "all", min_score: int = 0, search: str = "", source: str = "all", limit: int = 15, offset: int = 0,
                   sort: str = "priority", category: str = "", skill: str = "", budget_min: int | None = None,
@@ -528,13 +836,17 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
                   skills_excluded: str = "", exact_skills: bool = False, user=Depends(auth_user)):
     """
     پارامترهای قدیمی (state, min_score, search, source, limit, offset) بدون تغییر کار می‌کنند.
-    پارامترهای اختیاری جدید: sort, category (چندتا با کاما), skill (چندتا با کاما), budget_min/max (تومان),
-    min_fit, max_age_days, max_proposals. بدون این پارامترها رفتار همان رفتار قبلی است (پیش‌فرض sort=priority). مقدار relevance برای جست‌وجو با اولویت عنوان است.
+    پارامترهای اختیاری: sort, category (چندتا با کاما), skill (چندتا با کاما), budget_min/max (تومان),
+    min_fit, max_age_days, max_proposals. مقدار relevance مرتب‌سازی بر پایه‌ی قدرت ارتباط با جست‌وجو است.
 
-    فیلترهای جست‌وجوی زبان طبیعی (همه اختیاری و سازگار با رفتار قبلی):
+    فیلترهای جست‌وجوی زبان طبیعی (همه اختیاری):
     skills_all (همه با هم)، skills_any (یکی کافی است)، skills_excluded (هیچ‌کدام نباشند)
-    و exact_skills (تطبیق دقیق نام مهارت به‌جای تطبیق متنی). این‌ها فقط روی همان
-    ردیف‌های واکشی‌شده با SQL پارامتری و در پایتون اعمال می‌شوند.
+    و exact_skills (فقط تگ رسمی). ردیف‌ها با SQL پارامتری و به‌صورت جریانی خوانده می‌شوند
+    (بدون fetchall) و فقط نتایج منطبق در حافظه می‌مانند.
+
+    شفافیت: هر نتیجه ``match_reasons`` (چرا مرتبط است) و ``match_score`` (۰–۱۰۰، قدرت شاهد) دارد.
+    فیلتر بودجه/تعداد پیشنهاد روی ردیفی که آن اطلاعات را ندارد قابل ارزیابی نیست؛
+    چنین ردیف‌هایی حذف می‌شوند ولی تعدادشان در ``unevaluated`` گزارش می‌شود.
     """
     limit = max(1, min(limit, 50)); offset = max(0, offset); conn = database.get_connection()
     skills = [x.strip() for x in (user["skills"] or "").split(",") if x.strip()]
@@ -545,58 +857,122 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
     all_skill_filters = _csv(skills_all)
     any_skill_filters = _csv(skills_any)
     excluded_skill_filters = _csv(skills_excluded)
+    placeholders = ",".join("?" for _ in NON_PROJECT_TITLES)
     sql = ("SELECT o.*,COALESCE(s.state,'new') AS user_state FROM opportunities o "
-           "LEFT JOIN user_opportunity_states s ON s.opportunity_id=o.id AND s.user_id=? WHERE 1=1")
-    args = [user["id"]]
+           "LEFT JOIN user_opportunity_states s ON s.opportunity_id=o.id AND s.user_id=? "
+           f"WHERE NOT (o.source='parscoders' AND o.title IN ({placeholders}))")
+    args = [user["id"], *NON_PROJECT_TITLES]
     if source != "all": sql += " AND o.source=?"; args.append(source)
     search_text = search.strip()
-    if search_text:
-        sql += " AND (o.title LIKE ? OR o.description LIKE ? OR o.skills LIKE ?)"
-        like = f"%{search_text}%"; args.extend([like, like, like])
-    rows = conn.execute(sql, args).fetchall(); results = []
+    search_terms = _search_terms(search_text)
+    has_skill_terms = any(kind == "skill" for kind, _ in search_terms)
+    nl_skill_filters = bool(all_skill_filters or any_skill_filters or excluded_skill_filters)
+    wants_reasons = bool(nl_skill_filters or search_terms or skill_filters or wanted_categories)
+    rows = conn.execute(sql, args); results = []
+    unevaluated = {"proposal_count": 0, "budget": 0}
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    norm_search = categories.normalize(search_text)
     for r in rows:
         if state != "all" and r["user_state"] != state: continue
         skill_list = json.loads(r["skills"] or "[]")
         cat = categories.classify(r["title"], r["description"], skill_list)
         if wanted_categories and cat not in wanted_categories: continue
-        budget_value = _budget_value(r["budget"])
-        if budget_min is not None and (budget_value is None or budget_value < budget_min): continue
-        if budget_max is not None and (budget_value is None or budget_value > budget_max): continue
+        budget_low, budget_value = _row_budget_range(r)
+        if budget_min is not None and budget_value is not None and budget_value < budget_min: continue
+        if budget_max is not None and budget_low is not None and budget_low > budget_max: continue
         ts = _effective_ts(r); eff_age = max(0, (now - ts).days)
         if max_age_days is not None and eff_age > max_age_days: continue
-        if max_proposals is not None and (r["proposal_count"] is None or r["proposal_count"] > max_proposals): continue
+        if max_proposals is not None and r["proposal_count"] is not None and r["proposal_count"] > max_proposals: continue
+        # اطلاعات ناموجود با «صفر» یکی نیست: ردیف قابل ارزیابی نیست و شمرده می‌شود.
+        budget_unknown = (budget_min is not None or budget_max is not None) and budget_value is None
+        proposals_unknown = max_proposals is not None and r["proposal_count"] is None
+        needs_blob = bool(skill_filters or all_skill_filters or any_skill_filters
+                          or excluded_skill_filters or search_terms)
+        skill_blob = categories.normalize(" ".join([
+            r["title"] or "", (r["description"] or "")[:700], " ".join(skill_list)])) if needs_blob else ""
+        detected_skills = search_parser.detect_skills(skill_blob) if has_skill_terms else []
         if skill_filters:
-            blob = categories.normalize(" ".join([r["title"] or "", (r["description"] or "")[:700], " ".join(skill_list)]))
-            if not any(_contains_term(blob, form) for sk in skill_filters for form in _skill_forms(sk)): continue
-        if all_skill_filters or any_skill_filters or excluded_skill_filters:
-            skill_blob = categories.normalize(" ".join([r["title"] or "", (r["description"] or "")[:700], " ".join(skill_list)]))
-            skill_tags = [categories.normalize(tag) for tag in skill_list if tag]
-            detected_skills = search_parser.detect_skills(skill_blob)
-            if all_skill_filters and not all(_skill_matches(skill_blob, skill_tags, sk, exact_skills, detected_skills) for sk in all_skill_filters): continue
-            if any_skill_filters and not any(_skill_matches(skill_blob, skill_tags, sk, exact_skills, detected_skills) for sk in any_skill_filters): continue
-            if excluded_skill_filters and any(_skill_matches(skill_blob, skill_tags, sk, exact_skills, detected_skills) for sk in excluded_skill_filters): continue
+            if not any(_contains_term(skill_blob, form) for sk in skill_filters for form in _skill_forms(sk)): continue
+        reasons_match, strengths = [], []
+        if search_terms:
+            # همه‌ی واژه‌ها باید در عنوان/توضیحات/تگ‌ها باشند؛ ترتیب عبارت مهم
+            # نیست و نرمال‌سازی فارسی/نیم‌فاصله و مرز واژه‌ی لاتین رعایت می‌شود.
+            if not all(_search_term_matches(skill_blob, term, detected_skills) for term in search_terms): continue
+            norm_title = categories.normalize(r["title"] or "")
+            detected_title = search_parser.detect_skills(norm_title) if has_skill_terms else None
+            for term in search_terms:
+                in_title = _search_term_matches(norm_title, term, detected_title)
+                strength = 1.0 if in_title else 0.55
+                strengths.append(strength)
+                reasons_match.append({
+                    "type": "text", "label": f"عبارت «{term[1]}»",
+                    "details": "عنوان پروژه" if in_title else "توضیحات یا تگ‌ها", "strength": round(strength * 100),
+                })
+        ctx = None
+        if nl_skill_filters:
+            ctx = _make_ctx(r["title"], r["description"], skill_list, r["skills_meta_json"])
+            positives = []
+            for sk in all_skill_filters:
+                evidence = _skill_filter_evidence(ctx, sk, exact_skills, cat)
+                if not evidence: positives = None; break
+                positives.append((sk, evidence))
+            if positives is None: continue
+            if any_skill_filters:
+                found = [(sk, ev) for sk in any_skill_filters if (ev := _skill_filter_evidence(ctx, sk, exact_skills, cat))]
+                if not found: continue
+                positives.append(max(found, key=lambda pair: pair[1]["strength"]))
+            if excluded_skill_filters and any(
+                _skill_filter_evidence(ctx, sk, exact_skills, cat, allow_category=False)
+                for sk in excluded_skill_filters
+            ): continue
+            for sk, evidence in positives:
+                strengths.append(evidence["strength"])
+                reasons_match.append(_skill_reason(sk, evidence))
+            for sk in excluded_skill_filters:
+                reasons_match.append({"type": "excluded", "label": f"بدون {sk}",
+                                      "details": "شاهد مثبتی از نیاز به آن یافت نشد", "strength": 0})
+        if wanted_categories:
+            reasons_match.append({"type": "category", "label": f"دسته‌بندی: {cat}", "details": "منطبق با فیلتر دسته", "strength": 100})
+        item_meta = r["skills_meta_json"] or "[]"
         score, reasons, components = score_opportunity(
             {"title": r["title"], "description": r["description"], "skills": skill_list,
-             "budget": r["budget"], "proposal_count": r["proposal_count"], "age_days": r["age_days"]},
+             "skills_meta_json": item_meta, "budget": r["budget"], "budget_value": budget_value,
+             "proposal_count": r["proposal_count"], "age_days": r["age_days"]},
             skills, keywords, user.get("specialty") or user.get("role") or ""
         )
         if score < min_score or components["fit_score"] < min_fit: continue
+        if budget_unknown or proposals_unknown:
+            if budget_unknown: unevaluated["budget"] += 1
+            if proposals_unknown: unevaluated["proposal_count"] += 1
+            continue
+        if budget_min is not None or budget_max is not None:
+            reasons_match.append({"type": "budget", "label": "بودجه", "details": "در بازه‌ی خواسته‌شده", "strength": 100})
+        if max_proposals is not None:
+            reasons_match.append({"type": "proposals", "label": "تعداد پیشنهاد", "details": f"{r['proposal_count']} پیشنهاد (حداکثر {max_proposals})", "strength": 100})
+        match_score = round(100 * sum(strengths) / len(strengths)) if strengths else None
+        title_hit = sum(1 for reason in reasons_match if reason["type"] == "text" and reason["details"] == "عنوان پروژه")
+        try:
+            skills_meta = json.loads(item_meta)
+        except (TypeError, ValueError):
+            skills_meta = []
         results.append({
             "id": r["id"], "source": r["source"], "title": r["title"], "description": r["description"],
-            "url": r["url"], "skills": skill_list, "budget": r["budget"],
-            "proposal_count": r["proposal_count"], "age_days": r["age_days"],
+            "url": r["url"], "skills": skill_list, "skills_meta": skills_meta, "budget": r["budget"],
+            "budget_min": r["budget_min"], "budget_max": r["budget_max"], "budget_type": r["budget_type"],
+            "proposal_count": r["proposal_count"], "proposal_known": r["proposal_count"] is not None,
+            "age_days": r["age_days"], "source_created_at": r["source_created_at"], "deadline": r["deadline"],
+            "project_type": r["project_type"],
             "score": score, "fit_score": components["fit_score"],
             "freshness_score": components["freshness_score"],
             "competition_score": components["competition_score"],
             "score_components": components, "score_reasons": reasons,
+            "match_score": match_score, "match_reasons": reasons_match if wants_reasons else [],
             "user_state": r["user_state"], "first_seen_at": r["first_seen_at"],
             "last_seen_at": r["last_seen_at"], "updated_at": r["updated_at"],
             "category": cat, "budget_value": budget_value, "effective_age_days": eff_age,
-            "_ts": ts, "_title_hit": bool(norm_search and norm_search in categories.normalize(r["title"])),
+            "_ts": ts, "_title_hit": title_hit,
         })
     conn.close()
+    results = _dedupe_results(results)
     if sort == "fit":
         results.sort(key=lambda x: (x["fit_score"], x["score"], x["id"]), reverse=True)
     elif sort == "priority":
@@ -606,11 +982,12 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
     elif sort == "competition":
         # فقط فرصت‌هایی که تعداد پیشنهاد معتبر دارند مقایسه می‌شوند؛ نامشخص‌ها به انتها می‌روند
         results.sort(key=lambda x: (x["proposal_count"] is None, x["proposal_count"] if x["proposal_count"] is not None else 0, -x["score"], -x["id"]))
-    else:  # relevance: بدون جست‌وجو همان امتیاز اولویت؛ با جست‌وجو، تطبیق در عنوان جلوتر است
-        results.sort(key=lambda x: (x["_title_hit"], x["score"], x["id"]), reverse=True)
+    else:  # relevance: قدرت شاهد جست‌وجو، بعد تطبیق عنوان، بعد امتیاز اولویت
+        results.sort(key=lambda x: (x["match_score"] or 0, x["_title_hit"], x["score"], x["id"]), reverse=True)
     for item in results:
         item.pop("_ts", None); item.pop("_title_hit", None)
-    return {"items": results[offset:offset + limit], "total": len(results), "limit": limit, "offset": offset, "has_more": offset + limit < len(results)}
+    return {"items": results[offset:offset + limit], "total": len(results), "limit": limit, "offset": offset,
+            "has_more": offset + limit < len(results), "unevaluated": unevaluated}
 
 
 @app.get("/api/opportunities/facets")

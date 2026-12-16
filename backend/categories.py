@@ -148,6 +148,48 @@ RAW = {
 ORDER = list(RAW.keys())
 SLUGS = ORDER + ["other"]
 
+# هماهنگی تشخیص مهارت با دسته‌بندی: فقط برای مهارت‌هایی که به‌طور فنی و
+# معنایی به یک دسته‌ی مشخص تعلق دارند. این نگاشت «فیلتر سخت» نیست؛ در
+# جست‌وجوی مهارت (غیر exact) به‌عنوان یک شاهد اضافی استفاده می‌شود تا
+# پروژه‌ای که با واژه‌های دیگری در همان دسته طبقه‌بندی شده هم پیدا شود.
+# مهارت‌های عمومی مثل Python عمداً این‌جا نیستند تا جست‌وجو بی‌دلیل گسترده نشود.
+SKILL_CATEGORY_HINTS = {
+    "React": ("react",),
+    "Next.js": ("react",),
+    "WordPress": ("wordpress",),
+    "WooCommerce": ("wordpress",),
+    "Elementor": ("wordpress",),
+    "Graphic Design": ("graphic_design",),
+    "Logo Design": ("graphic_design",),
+    "Photoshop": ("graphic_design",),
+    "Illustrator": ("graphic_design",),
+    "CorelDRAW": ("graphic_design",),
+    "UI/UX": ("ui_ux",),
+    "Figma": ("ui_ux",),
+    "Video Editing": ("video_editing",),
+    "Premiere": ("video_editing",),
+    "After Effects": ("video_editing",),
+    "Translation": ("translation",),
+    "Content Writing": ("content_writing",),
+    "Copywriting": ("content_writing",),
+    "SEO": ("seo",),
+    "Digital Marketing": ("digital_marketing",),
+    "Google Ads": ("digital_marketing",),
+    "Data Analysis": ("data_analytics",),
+    "Excel": ("data_analytics",),
+    "Machine Learning": ("artificial_intelligence",),
+    "Artificial Intelligence": ("artificial_intelligence",),
+    "TensorFlow": ("artificial_intelligence",),
+    "PyTorch": ("artificial_intelligence",),
+    "Telegram Bot": ("messaging_projects",),
+    "Unity": ("gaming",),
+}
+
+
+def skill_categories(skill) -> tuple[str, ...]:
+    """دسته‌های مرتبط با یک مهارت متعارف (برای هماهنگی مهارت و دسته‌بندی)."""
+    return SKILL_CATEGORY_HINTS.get(str(skill or "").strip(), ())
+
 # عبارت‌هایی که پیش از امتیازدهی از متن حذف می‌شوند تا معنی دسته را اشتباه نگیرند
 NEGATIVE_PHRASES = {
     "network_security": ["شبکه های اجتماعی", "شبکه اجتماعی", "شبکه ی اجتماعی", "مدیریت شبکه"],

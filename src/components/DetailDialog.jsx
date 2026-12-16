@@ -54,6 +54,17 @@ export default function DetailDialog() {
 
           {description && (<><h3 className="px-dialog__h"><Icon name="scroll-text" size={18} />توضیحات</h3><p className="px-dialog__desc">{description.length > 1200 ? `${description.slice(0, 1200)}…` : description}</p></>)}
 
+          {opp.match_reasons?.length > 0 && (
+            <>
+              <h3 className="px-dialog__h"><Icon name="search-code" size={18} />دلیل ارتباط با جست‌وجو</h3>
+              <ul className="px-reasons">
+                {opp.match_reasons.map((r, i) => (
+                  <li key={i}><b>{r.strength > 0 ? `${faNum(r.strength)}٪` : '—'}</b><span>{r.label}{r.details ? `: ${r.details}` : ''}</span></li>
+                ))}
+              </ul>
+            </>
+          )}
+
           {opp.score_reasons?.length > 0 && (
             <>
               <h3 className="px-dialog__h"><Icon name="activity" size={18} />دلایل امتیاز</h3>

@@ -5,7 +5,7 @@ export const PAGE_SIZE = 15
 
 // دریافت فهرست فرصت‌ها با صفحه‌بندی ۱۵تایی. params یک شیء ساده از پارامترهای API است.
 export function useOpps(params, { enabled = true } = {}) {
-  const [state, setState] = useState({ items: [], total: 0, hasMore: false, loading: false, loadingMore: false, error: '' })
+  const [state, setState] = useState({ items: [], total: 0, hasMore: false, loading: false, loadingMore: false, error: '', unevaluated: null })
   const key = JSON.stringify(params)
   const reqId = useRef(0)
 
@@ -16,11 +16,11 @@ export function useOpps(params, { enabled = true } = {}) {
   }, [key])
 
   useEffect(() => {
-    if (!enabled) { setState({ items: [], total: 0, hasMore: false, loading: false, loadingMore: false, error: '' }); return }
+    if (!enabled) { setState({ items: [], total: 0, hasMore: false, loading: false, loadingMore: false, error: '', unevaluated: null }); return }
     const id = ++reqId.current
     setState((s) => ({ ...s, loading: true, error: '' }))
     apiJson(query(0), {}, 'دریافت فرصت‌ها انجام نشد.')
-      .then((d) => { if (id === reqId.current) setState({ items: d.items, total: d.total, hasMore: d.has_more, loading: false, loadingMore: false, error: '' }) })
+      .then((d) => { if (id === reqId.current) setState({ items: d.items, total: d.total, hasMore: d.has_more, loading: false, loadingMore: false, error: '', unevaluated: d.unevaluated || null }) })
       .catch((e) => { if (id === reqId.current) setState((s) => ({ ...s, items: [], total: 0, hasMore: false, loading: false, error: e.message })) })
   }, [query, enabled])
 

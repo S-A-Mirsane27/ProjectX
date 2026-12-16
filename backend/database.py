@@ -2,6 +2,8 @@ import os
 import sqlite3
 from pathlib import Path
 
+import migrations
+
 DB_PATH = Path(os.getenv("PROJECTX_DB_PATH", Path(__file__).resolve().parent / "projectx.db"))
 
 
@@ -97,6 +99,8 @@ def init_db():
         _ensure_column(conn, "opportunities", "source_fields_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "opportunities", "source_last_published_text", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "opportunities", "source_updated_at", "TEXT NOT NULL DEFAULT ''")
+        # Versioned additive migrations (structured budget/skills/time fields).
+        migrations.apply_pending(conn)
         # Bootstrap an initial administrator only through an explicit user id and
         # only while no administrator exists. Promotion by email is intentionally
         # unsupported: signup emails are not verified, so anyone could claim the

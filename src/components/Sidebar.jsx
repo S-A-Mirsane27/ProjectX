@@ -16,6 +16,7 @@ export default function Sidebar() {
 
   const items = [
     { key: 'home', label: 'خانه', icon: 'house', to: '/', active: route.path === '/' },
+    { key: 'smart-search', label: 'جست‌وجوی هوشمند', icon: 'sparkles', to: '/search?nl=1', active: route.path === '/search' },
     { key: 'sources', label: 'منابع', icon: 'globe', to: '/sources', active: route.path === '/sources' },
     { key: 'profile', label: 'پروفایل', icon: 'user-round', to: '/profile', active: route.path === '/profile' },
     { key: 'settings', label: 'تنظیمات', icon: 'settings', to: '/settings', active: route.path === '/settings' },

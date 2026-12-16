@@ -359,6 +359,14 @@
 .px-nl__submit:disabled { opacity: .7; cursor: progress; }
 .px-nl__clear { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; border: 0; border-radius: 10px; background: transparent; color: var(--c-text-2); }
 .px-nl__clear:hover { background: var(--c-faint); color: var(--c-danger); }
+.px-nl__mic { display: inline-grid; place-items: center; width: 42px; height: 42px; flex: none; border: 1.5px solid var(--c-line); border-radius: 10px; background: var(--c-card); color: var(--c-primary); transition: background .15s, border-color .15s, color .15s; }
+.px-nl__mic:hover { background: var(--c-soft); border-color: var(--c-action); }
+.px-nl__mic.is-live { background: var(--c-danger-soft); border-color: var(--c-danger); color: var(--c-danger); animation: px-mic-pulse 1.4s ease-in-out infinite; }
+.px-nl__mic.is-unsupported { color: var(--c-text-2); border-style: dashed; }
+.px-nl__alert--voice { background: var(--c-soft); color: var(--c-primary); }
+.px-nl__voice-note { color: var(--c-text-2); font-size: 12.5px; }
+@keyframes px-mic-pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 5px var(--c-danger-soft); } }
+@media (prefers-reduced-motion: reduce) { .px-nl__mic.is-live { animation: none; } }
 .px-nl__spin { animation: px-spin 1s linear infinite; }
 @keyframes px-spin { to { transform: rotate(360deg); } }
 .px-nl__examples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; color: var(--c-text-2); font-size: 13px; }

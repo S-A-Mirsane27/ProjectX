@@ -1,60 +1,41 @@
-import asyncio
+"""Ponisha public-listing connector.
+
+The listing page embeds the search result as structured JSON (``__NEXT_DATA__``),
+which carries the real skill tags, bid count and budget range. That JSON is the
+primary source; if the structure ever changes the connector falls back to the
+visible HTML cards and reports the fallback in the run notes.
+"""
 import hashlib
+import json
 import re
-import httpx
+from urllib.parse import quote, urljoin
+
 from bs4 import BeautifulSoup
 
-PONISHA_URL = "https://ponisha.ir/search/projects"
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.8",
-}
+from . import _common as common
 
-DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+PONISHA_URL = "https://ponisha.ir/search/projects"
+PONISHA_ORIGIN = "https://ponisha.ir"
+HEADERS = common.HEADERS
+PARSER_JSON = "ponisha_next_data_v3"
+PARSER_HTML = "ponisha_html_cards_v3"
+DESCRIPTION_LIMIT = 2000
+
+DIGIT_MAP = common.DIGITS
 
 
 def parse_int_value(value: str) -> int | None:
     """Convert Persian/Arabic digits and numeric separators safely."""
-    if value is None:
-        return None
-    translated = value.translate(DIGIT_MAP)
-    digits = re.sub(r"[^0-9]", "", translated)
-    return int(digits) if digits else None
+    return common.to_int(value)
 
 
 def to_en_digits(text: str) -> str:
-    return text.translate(DIGIT_MAP)
+    return common.to_en_digits(text)
 
 
 def parse_age_days(text: str) -> int | None:
-    """تبدیل زمان نسبی فارسی در کارت پروژه به تعداد روز (برای فیلتر ۳ هفته اخیر)"""
-    clean = to_en_digits(text)
-
-    if any(k in clean for k in ["لحظاتی پیش", "ثانیه پیش", "دقیقه پیش", "ساعت پیش", "امروز"]):
-        return 0
-    if "دیروز" in clean:
-        return 1
-
-    m = re.search(r"(\d+)\s*روز\s*پیش", clean)
-    if m:
-        return int(m.group(1))
-
-    m = re.search(r"(\d+)\s*هفته\s*پیش", clean)
-    if m:
-        return int(m.group(1)) * 7
-    if "هفته پیش" in clean:
-        return 7
-
-    m = re.search(r"(\d+)\s*ماه\s*پیش", clean)
-    if m:
-        return int(m.group(1)) * 30
-    if "ماه پیش" in clean:
-        return 30
-
-    if "سال پیش" in clean:
-        return 365
-
-    return None
+    """تبدیل زمان نسبی فارسی در کارت پروژه به تعداد روز."""
+    return common.parse_relative_age(text)
 
 
 def make_hash(source: str, title: str, url: str) -> str:
@@ -107,120 +88,157 @@ def get_demo_projects() -> list[dict]:
     return samples
 
 
-async def fetch_projects(
-    max_pages: int = 15,
-    max_days: int = 21,
-    limit: int = 250,
-) -> tuple[list[dict], str]:
-    """
-    خواندن صفحات عمومی پونیشا تا سقف max_pages صفحه
-    و فیلتر کردن پروژه‌های ثبت‌شده در max_days روز اخیر (پیش‌فرض: ۲۱ روز = ۳ هفته).
-    """
-    projects = []
-    seen_urls = set()
+# ---------------------------------------------------------------------------
+# Parsing
+# ---------------------------------------------------------------------------
 
+
+def _project_hrefs(soup: BeautifulSoup) -> dict[str, str]:
+    """project id -> the exact href the site renders (keeps URLs stable across runs)."""
+    mapping: dict[str, str] = {}
+    for anchor in soup.find_all("a", href=True):
+        match = re.match(r"^/project/(\d+)(?:/|$)", anchor["href"])
+        if match and match.group(1) not in mapping:
+            mapping[match.group(1)] = anchor["href"]
+    return mapping
+
+
+def _search_payload(soup: BeautifulSoup) -> dict | None:
+    script = soup.find("script", id="__NEXT_DATA__")
+    if not script:
+        return None
     try:
-        async with httpx.AsyncClient(headers=HEADERS, timeout=20.0, follow_redirects=True) as client:
-            for page in range(1, max_pages + 1):
-                url = PONISHA_URL if page == 1 else f"{PONISHA_URL}?page={page}"
-                resp = await client.get(url)
-                if resp.status_code != 200:
-                    if page == 1:
-                        return [], f"پونیشا وضعیت HTTP {resp.status_code} برگرداند."
-                    break
+        data = json.loads(script.get_text())
+        queries = data["props"]["pageProps"]["dehydratedState"]["queries"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    for query in queries:
+        key = query.get("queryKey") or []
+        payload = (query.get("state") or {}).get("data")
+        if len(key) >= 2 and key[0] == "search" and key[1] == "projects" and isinstance(payload, dict):
+            if isinstance(payload.get("data"), list):
+                return payload
+    return None
 
-                soup = BeautifulSoup(resp.text, "html.parser")
-                page_added = 0
-                page_too_old = 0
 
-                for a_tag in soup.find_all("a", href=True):
-                    href = a_tag["href"]
-                    if "/project/" not in href:
-                        continue
+def _item_from_json(entry: dict, hrefs: dict[str, str], listing_url: str) -> dict | None:
+    pid = str(entry.get("id") or "").strip()
+    title = common.clean_text(entry.get("title"))
+    if not pid or not title:
+        return None
+    href = hrefs.get(pid)
+    if href:
+        url = urljoin(PONISHA_ORIGIN, href)
+    else:
+        slug = str(entry.get("slug") or "").strip()
+        url = f"{PONISHA_ORIGIN}/project/{pid}" + (f"/{quote(slug, safe='')}" if slug else "")
 
-                    full_url = href if href.startswith("http") else f"https://ponisha.ir{href}"
-                    if full_url in seen_urls:
-                        continue
+    tags = common.dedupe_tags(
+        [s.get("title") for s in entry.get("skills") or [] if isinstance(s, dict)]
+    )
+    bids = entry.get("project_bids_count")
+    proposals = bids if isinstance(bids, int) and not isinstance(bids, bool) and bids >= 0 else None
+    created_iso = common.iso_from_epoch_ms(entry.get("approved_at"))
+    deadline_iso = common.iso_from_epoch_ms(entry.get("bidding_closed_at"))
+    age = common.age_days_from_iso(created_iso)
+    budget = common.budget_fields(entry.get("amount_min"), entry.get("amount_max"))
+    description = str(entry.get("description") or "").strip()
 
-                    title = a_tag.get_text(" ", strip=True)
-                    if len(title) < 8:
-                        continue
+    source_fields = {
+        "id": pid, "title": title, "skills": tags, "proposal_count": proposals,
+        "amount_min": entry.get("amount_min"), "amount_max": entry.get("amount_max"),
+        "approved_at": entry.get("approved_at"), "bidding_closed_at": entry.get("bidding_closed_at"),
+        "priority": entry.get("priority"),
+        "promotions": [p.get("title") for p in entry.get("promotions") or [] if isinstance(p, dict)],
+    }
+    return {
+        "source": "ponisha",
+        "source_project_id": url,
+        "title": title,
+        "description": description[:DESCRIPTION_LIMIT],
+        "url": url,
+        "skills": tags,
+        "proposal_count": proposals,
+        "age_days": age,
+        "published_text": created_iso or "",
+        "source_created_at": created_iso,
+        "deadline": deadline_iso,
+        "project_type": None,
+        **budget,
+        "source_fields": source_fields,
+        "raw_data": {
+            "listing_url": listing_url, "parser": PARSER_JSON,
+            "listing_entry": {k: v for k, v in entry.items() if k != "bidders"},
+        },
+        "match_url_like": f"{PONISHA_ORIGIN}/project/{pid}/%",
+    }
 
-                    seen_urls.add(full_url)
-                    card = None
-                    for parent in a_tag.parents:
-                        if getattr(parent, "name", None) not in ("article", "div", "li", "section"):
-                            continue
-                        candidate_text = parent.get_text(" ", strip=True)
-                        # Select a compact card container; avoid extracting an entire page/section.
-                        if len(candidate_text) > len(title) + 25 and len(candidate_text) <= 1800 and title in candidate_text:
-                            card = parent
-                            break
-                    card_text = card.get_text(" ", strip=True) if card else title
 
-                    # بررسی سن پروژه (حذف موارد قدیمی‌تر از ۲۱ روز)
-                    age_days = parse_age_days(card_text)
-                    if age_days is not None and age_days > max_days:
-                        page_too_old += 1
-                        continue
+def _items_from_html(soup: BeautifulSoup, listing_url: str) -> list[dict]:
+    """Fallback: read the rendered cards (title, description, skills, bid count)."""
+    items = []
+    for card in soup.find_all("article"):
+        anchor = card.select_one('a[href^="/project/"]')
+        if not anchor:
+            continue
+        match = re.match(r"^/project/(\d+)", anchor["href"])
+        title = common.clean_text(anchor.get_text(" ", strip=True))
+        if not match or len(title) < 3:
+            continue
+        url = urljoin(PONISHA_ORIGIN, anchor["href"])
+        description = ""
+        for span in card.find_all("span"):
+            classes = " ".join(span.get("class", []))
+            if "subtitle1" in classes and not span.find_parent("a"):
+                description = common.clean_text(span.get_text(" ", strip=True))
+                break
+        tags: list[str] = []
+        label = card.find("span", string=re.compile(r"^\s*مهارت\s*ها\s*:?\s*$"))
+        if label:
+            for sibling in label.find_next_siblings("span"):
+                tags.append(sibling.get_text(" ", strip=True))
+        proposals = None
+        title_span = card.find("span", class_="title", string=re.compile(r"^\s*پیشنهادها\s*$"))
+        if title_span:
+            value = title_span.find_next_sibling("span", class_="value")
+            if value and value.get_text(strip=True):
+                proposals = common.to_int(value.get_text(strip=True))
+        tags = common.dedupe_tags(tags)
+        items.append({
+            "source": "ponisha", "source_project_id": url, "title": title,
+            "description": description[:DESCRIPTION_LIMIT], "url": url, "skills": tags,
+            "proposal_count": proposals, "age_days": None, "published_text": "",
+            "source_created_at": None, "deadline": None, "project_type": None,
+            **common.budget_fields(None, None),
+            "source_fields": {"id": match.group(1), "title": title, "skills": tags, "proposal_count": proposals},
+            "raw_data": {"listing_url": listing_url, "parser": PARSER_HTML, "card_text": common.clean_text(card.get_text(" ", strip=True))[:2500]},
+            "match_url_like": f"{PONISHA_ORIGIN}/project/{match.group(1)}/%",
+        })
+    return items
 
-                    budget_match = re.search(r"([\d,،۰-۹]+\s*(?:تومان|ریال))", card_text)
-                    budget = budget_match.group(1) if budget_match else "نامشخص"
 
-                    skill_tags = []
-                    if card:
-                        for tag in card.find_all(["a", "span"]):
-                            t = tag.get_text(strip=True)
-                            if 2 <= len(t) <= 22 and t != title and "تومان" not in t and "پیشنهاد" not in t:
-                                if tag.get("href", "").startswith("/search/projects/skill") or "skill" in " ".join(tag.get("class", [])):
-                                    skill_tags.append(t)
+def parse_listing(html: str, listing_url: str = PONISHA_URL) -> dict:
+    soup = BeautifulSoup(html, "html.parser")
+    payload = _search_payload(soup)
+    notes: list[str] = []
+    if payload is not None:
+        hrefs = _project_hrefs(soup)
+        items = [i for i in (_item_from_json(e, hrefs, listing_url) for e in payload["data"] if isinstance(e, dict)) if i]
+        pagination = (payload.get("meta") or {}).get("pagination") or {}
+        total_pages = pagination.get("total_pages") if isinstance(pagination.get("total_pages"), int) else None
+        return {"items": items, "total_pages": total_pages, "notes": notes}
+    items = _items_from_html(soup, listing_url)
+    if items:
+        notes.append("ساختار JSON پونیشا پیدا نشد؛ از کارت‌های HTML استفاده شد (بودجه و زمان انتشار در دسترس نیست).")
+    return {"items": items, "total_pages": None, "notes": notes}
 
-                    proposal_match = re.search(r"([\d,،۰-۹٠-٩]+)\s*پیشنهاد", card_text)
-                    proposal_count = parse_int_value(proposal_match.group(1)) if proposal_match else None
-                    published_match = re.search(
-                        r"(لحظاتی پیش|\d+\s*(?:ثانیه|دقیقه|ساعت|روز|هفته|ماه)\s*پیش|امروز|دیروز)",
-                        card_text
-                    )
-                    published_text = published_match.group(0) if published_match else ""
-                    normalized_skills = list(dict.fromkeys(skill_tags))[:6]
-                    projects.append({
-                        "source": "ponisha",
-                        "title": title,
-                        "description": card_text[:280],
-                        "url": full_url,
-                        "skills": normalized_skills,
-                        "budget": budget,
-                        "proposal_count": proposal_count,
-                        "source_project_id": full_url.split("?")[0].rstrip("/"),
-                        "age_days": age_days,
-                        "published_text": published_text,
-                        "source_fields": {
-                            "title": title,
-                            "budget_text": budget,
-                            "proposal_count": proposal_count,
-                            "published_text": published_text,
-                            "skills": normalized_skills,
-                            "age_days": age_days,
-                        },
-                        "raw_data": {"listing_card_text": card_text[:2500], "listing_url": url, "parser": "ponisha_listing_v2"},
-                        "content_hash": make_hash("ponisha", title, full_url),
-                    })
-                    page_added += 1
 
-                    if len(projects) >= limit:
-                        return projects, ""
-
-                # اگر کل صفحه قدیمی‌تر از ۲۱ روز بود یا پروژه‌ای نداشت، اسکن را متوقف کن
-                if page_added == 0:
-                    break
-
-                # مکث محترمانه بین صفحات برای جلوگیری از مسدود شدن
-                if page < max_pages:
-                    await asyncio.sleep(1.2)
-
-        if not projects:
-            return [], "پروژه‌ای در بازه ۳ هفته اخیر یافت نشد."
-
-        return projects, ""
-    except Exception as e:
-        return [], f"خطای شبکه هنگام اتصال به پونیشا: {str(e)}"
+async def fetch_projects(limit: int = 250, max_days: int = 21, max_pages: int = 15,
+                         client=None, delay: float = 1.2) -> tuple[list[dict], str]:
+    """خواندن صفحات عمومی پونیشا؛ خطای یک صفحه کل اجرا را متوقف نمی‌کند."""
+    return await common.crawl(
+        page_url=lambda page: PONISHA_URL if page == 1 else f"{PONISHA_URL}?page={page}",
+        parse_page=parse_listing,
+        limit=limit, max_days=max_days, max_pages=max_pages, delay=delay, client=client,
+        empty_message="پروژه‌ای در بازه‌ی زمانی خواسته‌شده پیدا نشد یا ساختار صفحه تغییر کرده است.",
+    )

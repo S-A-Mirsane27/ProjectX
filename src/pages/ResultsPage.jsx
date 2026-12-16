@@ -60,9 +60,16 @@ export default function ResultsPage({ mode = 'search' }) {
     if (change.props) next.max_proposals = ''
     if (change.budget) { next.budget_min = ''; next.budget_max = '' }
     if (change.category) next.title = ''
+    // هر بُعدی که کاربر دستی عوض کرده مالکیت جست‌وجوی طبیعی را از دست می‌دهد؛
+    // فقط کلیدهای NL که هنوز مقدار دارند در nlk می‌مانند تا جست‌وجوی بعدی
+    // بتواند فیلترهای کهنه‌ی NL را پاک کند و فیلترهای دستی را نگه دارد.
+    const manual = new Set(Object.keys(change).filter((k) => NL_KEYS.indexOf(k) === -1))
+    const owned = String(next.nlk || '').split(',').filter((k) => k && next[k] && !manual.has(k))
+    if (owned.length) next.nlk = owned.join(',')
+    else delete next.nlk
     navigate(saved ? '/saved' : '/search', next, { replace: true })
   }, [p, saved])
-  const reset = () => navigate(saved ? '/saved' : '/search', p.q ? { q: p.q } : {}, { replace: true })
+  const reset = () => navigate(saved ? '/saved' : '/search', {}, { replace: true })
   const active = FILTER_KEYS.filter((k) => (k === 'exact_skills' ? p[k] === '1' : p[k]))
   const activeCount = active.length
 
@@ -76,6 +83,7 @@ export default function ResultsPage({ mode = 'search' }) {
 
   const chips = []
   const addChip = (key, label, change) => chips.push({ key, label, change })
+  if (p.q) addChip('q', `جست‌وجو: «${p.q}»`, { q: '' })
   if (p.source) addChip('source', `منبع: ${sourceLabel(p.source)}`, { source: '' })
   if (catList.length) addChip('category', `دسته: ${catList.length > 2 ? `${faNum(catList.length)} دسته` : catList.map((s) => CATEGORIES[s]?.label || s).join('، ')}`, { category: '', title: '' })
   if (p.skill) addChip('skill', `مهارت: ${p.skill.split(',').join('، ')}`, { skill: '' })
@@ -129,6 +137,16 @@ export default function ResultsPage({ mode = 'search' }) {
                 {sorts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
           </div>
         </div>
+
+        {!feed.loading && !saved && (feed.unevaluated?.proposal_count > 0 || feed.unevaluated?.budget > 0) && (
+          <div className="px-nl__alert px-nl__alert--warn" role="status">
+            <Icon name="info" size={18} />
+            <span>
+              {feed.unevaluated.proposal_count > 0 && `${faNum(feed.unevaluated.proposal_count)} فرصت چون تعداد پیشنهادهایش در منبع مشخص نیست قابل ارزیابی نبود. `}
+              {feed.unevaluated.budget > 0 && `${faNum(feed.unevaluated.budget)} فرصت چون بودجه‌اش مشخص نیست قابل ارزیابی نبود.`}
+            </span>
+          </div>
+        )}
 
         {chips.length > 0 && (
           <div className="px-active">{chips.map((chip) => (

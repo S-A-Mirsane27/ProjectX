@@ -1,9 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon'
 import { apiJson, jsonBody } from '../lib/api'
 import { navigate } from '../lib/router'
-import { faNum, formatBudget, sourceLabel } from '../lib/format'
-import { CATEGORIES } from '../lib/taxonomy'
+import { faNum } from '../lib/format'
+import { getRecognitionCtor, useSpeechInput } from '../lib/useSpeech'
+
+// پس از پایان گفتار، متن چند لحظه برای ویرایش یا لغو باقی می‌ماند و بعد خودکار اجرا می‌شود.
+const VOICE_AUTO_RUN_MS = 2200
 
 // نمونه‌های کوتاه برای اینکه کاربر بداند چه جمله‌ای قابل تحلیل است.
 const EXAMPLES = [
@@ -13,17 +16,7 @@ const EXAMPLES = [
   'طراحی گرافیک با حداکثر ۵ پیشنهاد',
 ]
 
-const SORT_LABELS = {
-  relevance: 'مرتبط‌ترین',
-  fit: 'بالاترین تناسب',
-  priority: 'بالاترین اولویت',
-  newest: 'جدیدترین',
-  competition: 'کمترین رقابت',
-}
-
-const ARRAY_KEYS = ['categories', 'skills_all', 'skills_any', 'skills_excluded']
-
-// فیلترهای برگشتی سرور را به یک پیش‌نویس قابل ویرایش تبدیل می‌کند.
+// فیلترهای برگشتی سرور را به شکل پارامترهای مسیر/API تبدیل می‌کند.
 function draftFrom(filters = {}) {
   return {
     q: filters.search || '',
@@ -41,7 +34,6 @@ function draftFrom(filters = {}) {
   }
 }
 
-// پیش‌نویس را به پارامترهای مسیر/API تبدیل می‌کند (همان نام‌های /api/opportunities).
 function paramsFrom(draft) {
   const out = {}
   if (draft.q) out.q = draft.q
@@ -59,113 +51,175 @@ function paramsFrom(draft) {
   return out
 }
 
-function budgetText(min, max) {
-  const low = min !== '' ? formatBudget(Number(min)) : ''
-  const high = max !== '' ? formatBudget(Number(max)) : ''
-  if (low && high) return `بودجه: ${low} تا ${high}`
-  if (low) return `بودجه: بیش از ${low}`
-  return `بودجه: کمتر از ${high}`
+// کلیدهایی که آخرین جست‌وجوی طبیعی در URL نوشته است. جست‌وجوی جدید فقط
+// همین‌ها را پاک می‌کند تا فیلترهای دستی نامرتبط (منبع، تناسب، اولویت و ...)
+// حفظ شوند و فیلترهای کهنه‌ی جست‌وجوی قبلی باقی نمانند.
+const NL_KEYS_PARAM = 'nlk'
+
+function buildNextParams(params, draft, appliedParams) {
+  const parsed = appliedParams || paramsFrom(draft)
+  const next = { ...params }
+  const previous = String(params[NL_KEYS_PARAM] || '').split(',').filter(Boolean)
+  previous.forEach((key) => { if (!(key in parsed)) delete next[key] })
+  Object.assign(next, parsed)
+
+  // فیلتر طبیعی در هر بُعد بر فیلتر دستی هم‌نام اولویت دارد.
+  if (parsed.budget_min != null || parsed.budget_max != null) {
+    next.budget = ''
+    if (parsed.budget_min == null) delete next.budget_min
+    if (parsed.budget_max == null) delete next.budget_max
+  }
+  if (parsed.max_age_days != null) next.age = ''
+  if (parsed.max_proposals != null) next.props = ''
+  if (parsed.category) next.title = ''
+
+  delete next.nl
+  const owned = Object.keys(parsed)
+  if (owned.length) next[NL_KEYS_PARAM] = owned.join(',')
+  else delete next[NL_KEYS_PARAM]
+  return next
 }
 
 export default function NaturalSearchPanel({ total = 0, loading = false, params = {} }) {
   const [text, setText] = useState('')
   const [parsing, setParsing] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState(null)
-  const [draft, setDraft] = useState(null)
+  const [notice, setNotice] = useState('')
   const [applied, setApplied] = useState(false)
+  const [pendingAuto, setPendingAuto] = useState(false)
   const inputRef = useRef(null)
+  const requestId = useRef(0)
+  const autoTimer = useRef(null)
+  const runRef = useRef(null)
+  const baseText = useRef('')
 
-  const runParse = async (queryArg) => {
+  const cancelAuto = () => {
+    if (autoTimer.current) { clearTimeout(autoTimer.current); autoTimer.current = null }
+    setPendingAuto(false)
+  }
+
+  // متن گفتار تشخیص‌داده‌شده در همان ورودی تایپی قرار می‌گیرد و از همان parser/جست‌وجوی تایپی عبور می‌کند.
+  const speech = useSpeechInput({
+    onInterim: (value) => setText(value),
+    onFinal: (value) => {
+      setText(value)
+      setError('')
+      setNotice('')
+      setPendingAuto(true)
+      autoTimer.current = setTimeout(() => {
+        autoTimer.current = null
+        setPendingAuto(false)
+        runRef.current?.(value)
+      }, VOICE_AUTO_RUN_MS)
+    },
+  })
+
+  useEffect(() => () => { if (autoTimer.current) clearTimeout(autoTimer.current) }, [])
+
+  // لینک «جست‌وجوی هوشمند» در منو با nl=1 می‌آید تا کاربر مستقیم به ورودی برسد.
+  useEffect(() => {
+    if (params.nl !== '1') return
+    // ورود از منو یعنی شروع یک جست‌وجوی تازه؛ عبارت قبلی در ورودی نمی‌ماند.
+    setText('')
+    setError('')
+    setNotice('')
+    setApplied(false)
+    inputRef.current?.focus()
+    inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [params.nl])
+
+  const runSearch = async (queryArg) => {
+    cancelAuto()
     const query = String(queryArg ?? text).trim()
     if (!query) {
-      setError('عبارت جست‌وجو را بنویس تا تحلیل شود.')
+      setError('عبارت جست‌وجو را بنویس تا تحلیل و اجرا شود.')
       inputRef.current?.focus()
       return
     }
+    const id = ++requestId.current
     setParsing(true)
     setError('')
+    setNotice('')
     setApplied(false)
     try {
-      const data = await apiJson('/api/search/parse', jsonBody('POST', { query }), 'تحلیل عبارت انجام نشد.')
-      setResult(data)
-      setDraft(draftFrom(data.filters))
+      const data = await apiJson('/api/search/parse', jsonBody('POST', { query }), 'جست‌وجو انجام نشد.')
+      if (id !== requestId.current) return
+      const draft = draftFrom(data.filters || {})
+      const rawApplied = data.api_params && Object.keys(data.api_params).length
+        ? data.api_params
+        : paramsFrom(draft)
+      // مسیر نتایج عبارت متنی را با پارامتر q می‌شناسد؛ search فقط نام API است.
+      const applied = { ...rawApplied }
+      if ('search' in applied && !('q' in applied)) {
+        applied.q = applied.search
+        delete applied.search
+      }
+      if (!Object.keys(applied).length) {
+        // بدون فیلتر یا عبارت قابل جست‌وجو، به‌جای نمایش تصادفی همه‌ی فرصت‌ها
+        // فقط پیام روشن‌کننده نشان می‌دهیم.
+        setNotice(data.clarification_question || 'فیلتر یا عبارت قابل جست‌وجویی پیدا نشد؛ عبارت را روشن‌تر بنویس.')
+        return
+      }
+      navigate('/search', buildNextParams(params, draft, applied))
+      setApplied(true)
+      if (data.needs_clarification && data.clarification_question) setNotice(data.clarification_question)
     } catch (err) {
-      setResult(null)
-      setDraft(null)
-      setError(err.message || 'تحلیل عبارت انجام نشد.')
+      if (id === requestId.current) setError(err.message || 'جست‌وجو انجام نشد.')
     } finally {
-      setParsing(false)
+      if (id === requestId.current) setParsing(false)
     }
   }
+
+  useEffect(() => { runRef.current = runSearch })
 
   const submit = (event) => {
     event.preventDefault()
-    runParse()
+    if (speech.listening) speech.cancel()
+    runSearch()
   }
 
-  const clearAll = () => {
-    setText('')
-    setResult(null)
-    setDraft(null)
+  const onMic = () => {
+    if (speech.listening) { speech.stop(); return }
+    cancelAuto()
     setError('')
+    baseText.current = text
+    speech.start()
+  }
+
+  // لغو ضبط: نتیجه‌ی نیمه‌کاره دور ریخته می‌شود و متن قبلی ورودی برمی‌گردد.
+  const cancelVoice = () => {
+    speech.cancel()
+    setText(baseText.current)
+  }
+
+  const onTextChange = (event) => {
+    // هر ویرایش دستی، اجرای خودکارِ پس از گفتار را لغو می‌کند.
+    cancelAuto()
+    if (speech.listening) speech.cancel()
+    if (speech.error) speech.clearError()
+    setText(event.target.value)
+  }
+
+  const clearText = () => {
+    cancelAuto()
+    speech.cancel()
+    speech.clearError()
+    requestId.current += 1
+    setText('')
+    setError('')
+    setNotice('')
     setApplied(false)
+    setParsing(false)
     inputRef.current?.focus()
   }
 
-  const removeChip = (chip) => {
-    setDraft((d) => {
-      if (ARRAY_KEYS.includes(chip.key)) return { ...d, [chip.key]: d[chip.key].filter((x) => x !== chip.value) }
-      if (chip.key === 'budget') return { ...d, budget_min: '', budget_max: '' }
-      if (chip.key === 'exact_skills') return { ...d, exact_skills: false }
-      return { ...d, [chip.key]: '' }
-    })
-    setApplied(false)
-  }
-
-  const apply = () => {
-    if (!draft) return
-    // فیلترهای طبیعی با پارامترهای فعلی مسیر ادغام می‌شوند تا جست‌وجوی طبیعی
-    // فیلترهای دستی نامرتبط (منبع، تناسب، اولویت، skill و ...) را پاک نکند.
-    const next = { ...params, ...paramsFrom(draft) }
-    if (draft.budget_min !== '' || draft.budget_max !== '') {
-      next.budget = ''
-      // بازه‌ی بودجه یک بُعد است؛ هر دو سر بازه از NL می‌آید تا بازه‌ی متناقض
-      // (مثلاً حداقل NL با حداکثر دستی) ساخته نشود.
-      if (draft.budget_min === '') delete next.budget_min
-      if (draft.budget_max === '') delete next.budget_max
-    }
-    if (draft.max_age_days !== '') next.age = ''
-    if (draft.max_proposals !== '') next.props = ''
-    if (draft.categories.length) next.title = ''
-    navigate('/search', next)
-    setApplied(true)
-  }
-
-  const skillLabel = (skill) => result?.skill_labels?.[skill] || skill
-
-  const chips = []
-  if (draft) {
-    if (draft.q) chips.push({ key: 'q', label: `متن آزاد: ${draft.q}` })
-    if (draft.source) chips.push({ key: 'source', label: `منبع: ${sourceLabel(draft.source)}` })
-    draft.categories.forEach((slug) => chips.push({ key: 'categories', value: slug, label: `دسته: ${CATEGORIES[slug]?.label || slug}` }))
-    draft.skills_all.forEach((s) => chips.push({ key: 'skills_all', value: s, label: `مهارت (همه با هم): ${skillLabel(s)}` }))
-    draft.skills_any.forEach((s) => chips.push({ key: 'skills_any', value: s, label: `یکی از: ${skillLabel(s)}` }))
-    draft.skills_excluded.forEach((s) => chips.push({ key: 'skills_excluded', value: s, label: `بدون: ${skillLabel(s)}` }))
-    if (draft.exact_skills) chips.push({ key: 'exact_skills', label: 'تطبیق دقیق مهارت‌ها' })
-    if (draft.budget_min !== '' || draft.budget_max !== '') chips.push({ key: 'budget', label: budgetText(draft.budget_min, draft.budget_max) })
-    if (draft.max_age_days !== '') chips.push({ key: 'max_age_days', label: `تازگی: ${faNum(draft.max_age_days)} روز اخیر` })
-    if (draft.max_proposals !== '') chips.push({ key: 'max_proposals', label: `حداکثر ${faNum(draft.max_proposals)} پیشنهاد` })
-    if (draft.sort) chips.push({ key: 'sort', label: `مرتب‌سازی: ${SORT_LABELS[draft.sort] || draft.sort}` })
-  }
-
   return (
-    <section className="px-nl" aria-label="جست‌وجوی زبان طبیعی">
+    <section className="px-nl" aria-label="جست‌وجوی هوشمند">
       <div className="px-nl__head">
         <span className="px-nl__badge"><Icon name="sparkles" size={18} /></span>
         <div>
           <h2>جست‌وجوی هوشمند</h2>
-          <p>درخواستت را فارسی بنویس؛ ProjectX آن را به فیلترهای قابل ویرایش تبدیل می‌کند. بدون هوش مصنوعی بیرونی.</p>
+          <p>درخواستت را فارسی بنویس؛ فیلترها بلافاصله اعمال می‌شوند و در بالای نتایج به شکل چیپ قابل حذف‌اند. بدون هوش مصنوعی بیرونی.</p>
         </div>
       </div>
 
@@ -175,106 +229,94 @@ export default function NaturalSearchPanel({ total = 0, loading = false, params 
           ref={inputRef}
           type="text"
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="مثلاً: پروژه ری‌اکت با بودجه بین ۵ تا ۱۰ میلیون تومان، امروز، حداکثر ۵ پیشنهاد"
+          onChange={onTextChange}
+          placeholder="مثلاً: پروژه پایتون با بودجه بین ۵ تا ۱۰ میلیون تومان، امروز، حداکثر ۵ پیشنهاد"
           aria-label="درخواست جست‌وجو به زبان طبیعی"
           dir="rtl"
           maxLength={500}
           enterKeyHint="search"
         />
-        <button type="submit" className="px-nl__submit" disabled={parsing}>
-          {parsing ? <><Icon name="refresh-cw" size={17} className="px-nl__spin" />در حال تحلیل…</> : <><Icon name="sparkles" size={17} />تحلیل</>}
+        {speech.listening && (
+          <button type="button" className="px-nl__clear" onClick={cancelVoice} aria-label="لغو ضبط صدا" title="لغو ضبط">
+            <Icon name="x" size={18} />
+          </button>
+        )}
+        <button
+          type="button"
+          className={`px-nl__mic${speech.listening ? ' is-live' : ''}${getRecognitionCtor() ? '' : ' is-unsupported'}`}
+          onClick={onMic}
+          aria-pressed={speech.listening}
+          aria-label={speech.listening ? 'پایان ضبط و استفاده از متن' : 'جست‌وجو با صدا'}
+          title={getRecognitionCtor() ? (speech.listening ? 'پایان ضبط' : 'جست‌وجو با صدا (فارسی)') : 'این مرورگر از تشخیص گفتار پشتیبانی نمی‌کند'}
+        >
+          <Icon name={speech.listening ? 'square' : 'mic'} size={19} />
         </button>
-        {(text || result) && (
-          <button type="button" className="px-nl__clear" onClick={clearAll} aria-label="پاک کردن">
+        <button type="submit" className="px-nl__submit" disabled={parsing}>
+          {parsing ? <><Icon name="refresh-cw" size={17} className="px-nl__spin" />در حال جست‌وجو…</> : <><Icon name="sparkles" size={17} />جست‌وجو</>}
+        </button>
+        {(text || applied || notice) && !speech.listening && (
+          <button type="button" className="px-nl__clear" onClick={clearText} aria-label="پاک کردن عبارت">
             <Icon name="x" size={18} />
           </button>
         )}
       </form>
 
-      {!result && !parsing && (
+      {!applied && !parsing && !text && (
         <div className="px-nl__examples">
           <span>نمونه:</span>
           {EXAMPLES.map((example) => (
-            <button key={example} type="button" className="px-chip px-chip--btn" onClick={() => { setText(example); runParse(example) }}>{example}</button>
+            <button key={example} type="button" className="px-chip px-chip--btn" onClick={() => { setText(example); runSearch(example) }}>{example}</button>
           ))}
         </div>
       )}
 
-      {error && (
+      {speech.listening && (
+        <div className="px-nl__alert px-nl__alert--voice" role="status" aria-live="polite">
+          <Icon name="mic" size={18} />
+          <div>
+            <strong>در حال گوش دادن… جمله‌ات را بگو</strong>
+            <p dir="rtl">{speech.interim || 'منتظر صدای تو هستم.'}</p>
+            <p className="px-nl__voice-note">تشخیص گفتار توسط خود مرورگر انجام می‌شود؛ ProjectX هیچ صدایی ضبط، ذخیره یا ارسال نمی‌کند.</p>
+          </div>
+        </div>
+      )}
+
+      {pendingAuto && (
+        <div className="px-nl__alert px-nl__alert--voice" role="status" aria-live="polite">
+          <Icon name="check" size={18} />
+          <span>متن گفتار در کادر قرار گرفت و چند لحظه‌ی دیگر جست‌وجو می‌شود؛ برای ویرایش همین حالا در کادر تایپ کن.</span>
+          <button type="button" className="px-linkbtn" onClick={cancelAuto}>لغو اجرا</button>
+        </div>
+      )}
+
+      {(error || speech.error) && (
         <div className="px-nl__alert px-nl__alert--error" role="alert">
-          <Icon name="triangle-alert" size={18} /><span>{error}</span>
+          <Icon name="triangle-alert" size={18} /><span>{error || speech.error}</span>
         </div>
       )}
 
-      {result && draft && (
-        <div className="px-nl__preview">
-          <div className="px-nl__preview-head">
-            <h3>فیلترهای استخراج‌شده</h3>
-            <span className="px-nl__confidence" title="میزان اطمینان تحلیل محلی">
-              اطمینان: {faNum(Math.round((result.confidence || 0) * 100))}٪
-            </span>
+      {notice && (
+        <div className="px-nl__alert px-nl__alert--warn" role="status">
+          <Icon name="info" size={18} />
+          <div>
+            <strong>یک نکته برای دقیق‌تر شدن نتیجه:</strong>
+            <p>{notice}</p>
           </div>
-
-          {result.needs_clarification && (
-            <div className="px-nl__alert px-nl__alert--warn" role="status">
-              <Icon name="info" size={18} />
-              <div>
-                <strong>برای دقیق‌شدن نتیجه یک نکته را روشن کن:</strong>
-                <p>{result.clarification_question || 'عبارت مبهم است؛ جزئیات بیشتری بنویس.'}</p>
-              </div>
-              <button type="button" className="px-linkbtn" onClick={() => { inputRef.current?.focus(); inputRef.current?.select() }}>ویرایش عبارت</button>
-            </div>
-          )}
-
-          {chips.length > 0 ? (
-            <div className="px-nl__chips">
-              {chips.map((chip) => (
-                <button
-                  key={`${chip.key}:${chip.value || ''}`}
-                  type="button"
-                  className="px-chip px-chip--removable"
-                  onClick={() => removeChip(chip)}
-                  title="حذف این فیلتر"
-                >
-                  {chip.label}<Icon name="x" size={13} />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="px-muted">فیلتر مشخصی استخراج نشد؛ عبارت را با مهارت، دسته، بودجه یا زمان روشن‌تر بنویس.</p>
-          )}
-
-          {result.notes?.length > 0 && (
-            <ul className="px-nl__notes">
-              {result.notes.map((note) => <li key={note}><Icon name="circle-check" size={15} />{note}</li>)}
-            </ul>
-          )}
-
-          <div className="px-nl__actions">
-            <button type="button" className="px-btn px-btn--primary" onClick={apply} disabled={chips.length === 0}>
-              <Icon name="search" size={17} />{result.needs_clarification ? 'اعمال فیلترهای فعلی' : 'اعمال جست‌وجو'}
-            </button>
-            <button type="button" className="px-btn px-btn--outline" onClick={() => { inputRef.current?.focus(); inputRef.current?.select() }}>
-              <Icon name="pen-line" size={16} />ویرایش عبارت
-            </button>
-            <button type="button" className="px-btn px-btn--outline" onClick={clearAll}>
-              <Icon name="trash-2" size={16} />پاک کردن
-            </button>
-          </div>
-
-          {applied && (
-            <div className="px-nl__applied" role="status">
-              <Icon name="check" size={16} />
-              {loading ? 'در حال دریافت نتایج…' : `اعمال شد — ${faNum(total)} فرصت با این فیلترها پیدا شد.`}
-            </div>
-          )}
-
-          <p className="px-nl__fallback">
-            اگر نتیجه دقیق نبود، از <Icon name="sliders-horizontal" size={14} /> فیلترهای دستی کنار صفحه (یا دکمه‌ی «فیلترها» در موبایل) استفاده کن.
-          </p>
         </div>
       )}
+
+      {applied && (
+        <div className="px-nl__applied" role="status">
+          {loading
+            ? <><Icon name="refresh-cw" size={16} className="px-nl__spin" />در حال دریافت نتایج…</>
+            : <><Icon name="check" size={16} />{faNum(total)} فرصت با این جست‌وجو پیدا شد.</>}
+        </div>
+      )}
+
+      <p className="px-nl__fallback">
+        هر چیپ را که حذف کنی فقط همان فیلتر برداشته می‌شود و نتایج فوراً دوباره دریافت می‌شوند. برای تنظیم دقیق‌تر، از
+        <Icon name="sliders-horizontal" size={14} /> فیلترهای دستی کنار صفحه (یا دکمه‌ی «فیلترها» در موبایل) هم می‌توانی استفاده کنی.
+      </p>
     </section>
   )
 }

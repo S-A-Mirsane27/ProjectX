@@ -18,6 +18,7 @@ const ICONS = {
   'tag': '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" /> <circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />',
   'eye': '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" />',
   'x': '<path d="M18 6 6 18" /> <path d="m6 6 12 12" />',
+  'square': '<rect width="14" height="14" x="5" y="5" rx="2" />',
   'menu': '<path d="M4 5h16" /> <path d="M4 12h16" /> <path d="M4 19h16" />',
   'chevron-right': '<path d="m9 18 6-6-6-6" />',
   'chevron-left': '<path d="m15 18-6-6 6-6" />',

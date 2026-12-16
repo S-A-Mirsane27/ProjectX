@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 from typing import Any, Iterable
 
 import categories
@@ -122,7 +123,12 @@ def parse(query: str) -> dict[str, Any]:
 
 
 def normalize(text: Any) -> str:
-    """نرمال‌سازی فارسی/عربی برای تطبیق یکنواخت."""
+    """نرمال‌سازی فارسی/عربی برای تطبیق یکنواخت (با حافظه‌ی نهان؛ خروجی خالص است)."""
+    return _normalize_cached(str(text or ""))
+
+
+@lru_cache(maxsize=65536)
+def _normalize_cached(text: str) -> str:
     value = categories.normalize(text)
     value = value.replace("،", ",").replace("؛", ";").replace("٪", "%")
     for dash in ("–", "—", "−"):
@@ -176,7 +182,9 @@ SKILLS: dict[str, dict[str, Any]] = {
     "Angular": {"label": "انگولار", "aliases": ["انگولار", "angular"]},
     "JavaScript": {"label": "جاوااسکریپت", "aliases": ["جاوا اسکریپت", "جاوااسکریپت", "javascript", "js"]},
     "TypeScript": {"label": "تایپ‌اسکریپت", "aliases": ["تایپ اسکریپت", "تایپ‌اسکریپت", "typescript"]},
-    "Node.js": {"label": "نود‌جی‌اس", "aliases": ["نود", "نود جی اس", "node", "nodejs", "node.js"]},
+    "Node.js": {"label": "نود‌جی‌اس", "aliases": ["نود", "نود جی اس", "node", "node js", "nodejs", "node.js"]},
+    "Express": {"label": "اکسپرس", "aliases": ["اکسپرس", "express", "expressjs", "express.js"]},
+    "NestJS": {"label": "نست‌جی‌اس", "aliases": ["نست جی اس", "nestjs", "nest.js", "nest js"]},
     "Python": {"label": "پایتون", "aliases": ["پایتون", "python", "py"]},
     "Django": {"label": "جنگو", "aliases": ["جنگو", "django"]},
     "FastAPI": {"label": "فست‌ای‌پی‌آی", "aliases": ["فست ای پی آی", "fast api", "fastapi"]},
@@ -190,6 +198,8 @@ SKILLS: dict[str, dict[str, Any]] = {
     "CSS": {"label": "سی‌اس‌اس", "aliases": ["سی اس اس", "css"]},
     "Tailwind CSS": {"label": "تیلویند", "aliases": ["تیلویند", "tailwind", "tailwindcss"]},
     "Bootstrap": {"label": "بوت‌استرپ", "aliases": ["بوت استرپ", "bootstrap"]},
+    "SQL": {"label": "اس‌کیو‌ال", "aliases": ["اس کیو ال", "sql"]},
+    "SQLite": {"label": "اس‌کیو‌لایت", "aliases": ["اس کیو لایت", "sqlite"]},
     "MySQL": {"label": "مای‌اس‌کیو‌ال", "aliases": ["مای اس کیو ال", "mysql"]},
     "PostgreSQL": {"label": "پستگرس", "aliases": ["پستگرس", "postgres", "postgresql"]},
     "MongoDB": {"label": "مونگو", "aliases": ["مونگو", "mongodb"]},
@@ -200,7 +210,12 @@ SKILLS: dict[str, dict[str, Any]] = {
     "Figma": {"label": "فیگما", "aliases": ["فیگما", "figma"]},
     "Photoshop": {"label": "فتوشاپ", "aliases": ["فتوشاپ", "photoshop"]},
     "Illustrator": {"label": "ایلاستریتور", "aliases": ["ایلاستریتور", "ایلوستریتور", "illustrator"]},
-    "UI/UX": {"label": "رابط کاربری", "aliases": ["رابط کاربری", "تجربه کاربری", "ui/ux", "ui ux", "uiux"]},
+    "CorelDRAW": {"label": "کورل‌دراو", "aliases": ["کورل", "کورل دراو", "coreldraw"]},
+    "UI/UX": {"label": "رابط کاربری", "aliases": [
+        "طراحی رابط کاربری", "طراحی رابط", "طراحی تجربه کاربری", "طراحی ui/ux", "طراحی ui ux",
+        "طراحی ui", "طراحی ux", "رابط کاربری", "تجربه کاربری", "ui/ux", "ui ux", "uiux", "ui", "ux",
+        "طراحی یو آی", "طراحی یو ایکس", "یو آی", "یو ای", "یو ایکس", "یوآی", "یوایکس",
+    ]},
     "SEO": {"label": "سئو", "aliases": ["سئو", "seo"]},
     "Flutter": {"label": "فلاتر", "aliases": ["فلاتر", "flutter"]},
     "React Native": {"label": "ری‌اکت نیتیو", "aliases": ["ری اکت نیتیو", "react native"]},
@@ -213,6 +228,8 @@ SKILLS: dict[str, dict[str, Any]] = {
     "Artificial Intelligence": {"label": "هوش مصنوعی", "aliases": ["هوش مصنوعی", "artificial intelligence"]},
     "TensorFlow": {"label": "تنسورفلو", "aliases": ["تنسورفلو", "tensorflow"]},
     "PyTorch": {"label": "پای‌تورچ", "aliases": ["پای تورچ", "pytorch"]},
+    "Pandas": {"label": "پانداز", "aliases": ["پانداز", "pandas"]},
+    "NumPy": {"label": "نام‌پای", "aliases": ["نام پای", "numpy"]},
     "Data Analysis": {"label": "تحلیل داده", "aliases": ["تحلیل داده", "آنالیز داده", "data analysis"]},
     "Excel": {"label": "اکسل", "aliases": ["اکسل", "excel"]},
     "Video Editing": {"label": "تدوین ویدئو", "aliases": ["تدوین ویدئو", "تدوین ویدیو", "ادیت ویدئو", "video editing"]},
@@ -226,8 +243,36 @@ SKILLS: dict[str, dict[str, Any]] = {
     "Digital Marketing": {"label": "دیجیتال مارکتینگ", "aliases": ["دیجیتال مارکتینگ", "بازاریابی دیجیتال", "digital marketing"]},
     "Google Ads": {"label": "گوگل ادز", "aliases": ["گوگل ادز", "google ads"]},
     "Telegram Bot": {"label": "ربات تلگرام", "aliases": ["ربات تلگرام", "telegram bot"]},
+    "MATLAB": {"label": "متلب", "aliases": ["متلب", "matlab"]},
+    "AutoCAD": {"label": "اتوکد", "aliases": ["اتوکد", "اتو کد", "autocad"]},
+    "SolidWorks": {"label": "سالیدورکس", "aliases": ["سالیدورکس", "سالیدورک", "سالید ورک", "سالیدوک", "solidworks"]},
+    "SPSS": {"label": "اس‌پی‌اس‌اس", "aliases": ["اس پی اس اس", "spss"]},
+    "Arduino": {"label": "آردوینو", "aliases": ["آردوینو", "اردوینو", "arduino"]},
+    "Blender": {"label": "بلندر", "aliases": ["بلندر", "blender"]},
     "Java": {"label": "جاوا", "aliases": ["جاوا", "java"]},
-    "C#/.NET": {"label": "سی‌شارپ", "aliases": ["سی شارپ", "c#", ".net", "asp.net"]},
+    "Spring": {"label": "اسپرینگ", "aliases": ["اسپرینگ", "spring", "spring boot"]},
+    "ASP.NET": {"label": "ای‌اس‌پی‌دات‌نت", "aliases": ["ای اس پی دات نت", "asp.net", "asp net", "aspnet"]},
+    "C#/.NET": {"label": "سی‌شارپ", "aliases": ["سی شارپ", "c#", ".net", "dotnet"]},
+}
+
+
+# خانواده‌های کنترل‌شده‌ی مهارت‌ها: کلید، مهارت پایه/زبان است و اعضا فقط
+# ابزارها و فریم‌ورک‌های واقعاً وابسته به همان پایه هستند. رابطه یک‌طرفه
+# تعریف شده است تا مثلاً جست‌وجوی React همه‌ی پروژه‌های JavaScript را
+# برنگرداند و React با React Native اشتباه گرفته نشود.
+SKILL_FAMILIES: dict[str, tuple[str, ...]] = {
+    "Python": ("Django", "Flask", "FastAPI", "Pandas", "NumPy", "PyTorch", "TensorFlow"),
+    "JavaScript": ("React", "Vue.js", "Angular", "Node.js", "Next.js", "TypeScript"),
+    "Node.js": ("Express", "NestJS"),
+    "PHP": ("Laravel", "WordPress", "WooCommerce", "Elementor"),
+    "Java": ("Spring",),
+    "C#/.NET": ("ASP.NET",),
+    "SQL": ("MySQL", "PostgreSQL", "SQLite"),
+    "Graphic Design": ("Photoshop", "Illustrator", "CorelDRAW", "Logo Design"),
+    "UI/UX": ("Figma",),
+    "Video Editing": ("Premiere", "After Effects"),
+    "Machine Learning": ("TensorFlow", "PyTorch"),
+    "Artificial Intelligence": ("Machine Learning", "TensorFlow", "PyTorch"),
 }
 
 
@@ -249,8 +294,16 @@ def _boundary_regex(term: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w])" + escaped + r"(?![\w])", re.IGNORECASE)
 
 
-_ALIAS_REGEX = {alias: _boundary_regex(alias) for alias, _ in _ALIAS_TABLE}
+def _skill_alias_regex(term: str) -> re.Pattern[str]:
+    """مرز واژه برای alias مهارت؛ aliasهای فارسی پسوندهای رایج (وردپرسی، پایتون‌ها) را می‌پذیرند."""
+    escaped = re.escape(term).replace(r"\ ", r"\s+")
+    suffix = "" if re.search(r"[a-z0-9]", term) else r"(?:ی|ها|های|هایی|ای|ان)?"
+    return re.compile(r"(?<![\w])" + escaped + suffix + r"(?![\w])", re.IGNORECASE)
+
+
+_ALIAS_REGEX = {alias: _skill_alias_regex(alias) for alias, _ in _ALIAS_TABLE}
 _ALIAS_ORDER = [alias for alias, _ in _ALIAS_TABLE]
+_ALIAS_CANON = dict(_ALIAS_TABLE)
 
 
 def _overlaps(span: tuple[int, int], spans: Iterable[tuple[int, int]]) -> bool:
@@ -263,7 +316,10 @@ def _find_skills(text: str) -> list[tuple[int, int, str]]:
     found: list[tuple[int, int, str]] = []
     occupied: list[tuple[int, int]] = []
     for alias in _ALIAS_ORDER:
-        canonical = dict(_ALIAS_TABLE).get(alias)
+        # پیش‌فیلتر ارزان: اگر خود alias زیررشته‌ی متن نیست، regex اجرا نمی‌شود.
+        if alias not in text:
+            continue
+        canonical = _ALIAS_CANON.get(alias)
         if not canonical:
             continue
         for match in _ALIAS_REGEX[alias].finditer(text):
@@ -276,21 +332,52 @@ def _find_skills(text: str) -> list[tuple[int, int, str]]:
     return found
 
 
+@lru_cache(maxsize=4096)
 def skill_forms(skill: str) -> tuple[str, ...]:
     """همه‌ی شکل‌های نرمال‌شده‌ی یک مهارت برای تطبیق در فیلترها."""
     key = normalize(skill)
-    canonical = key if key in SKILLS else None
-    if canonical is None:
-        for alias, name in _ALIAS_TABLE:
-            if alias == key:
-                canonical = name
-                break
+    canonical = key if key in SKILLS else _ALIAS_CANON.get(key)
     if canonical is None:
         return (key,) if key else ()
     data = SKILLS[canonical]
     forms = {normalize(canonical), *(normalize(alias) for alias in data.get("aliases", []))}
     forms.discard("")
     return tuple(sorted(forms, key=lambda item: (-len(item), item)))
+
+
+@lru_cache(maxsize=4096)
+def canonical_skill(skill: str) -> str | None:
+    """نام متعارف یک مهارت/alias را برمی‌گرداند؛ ناشناخته‌ها None."""
+    key = normalize(skill)
+    if not key:
+        return None
+    if key in SKILLS:
+        return key
+    return _ALIAS_CANON.get(key)
+
+
+_RELATED_CACHE: dict[str, tuple[str, ...]] = {}
+
+
+def related_skills(skill: str) -> tuple[str, ...]:
+    """مهارت و اعضای خانواده‌ی کنترل‌شده‌ی آن (بدون زنجیره‌ی بی‌پایان).
+
+    مثال: Python → Python, Django, Flask, FastAPI, ...
+    این تابع فقط برای فیلترهای زبان طبیعی استفاده می‌شود؛ خروجی پارسر و
+    تطبیق exact تغییری نمی‌کند.
+    """
+    key = normalize(skill)
+    cached = _RELATED_CACHE.get(key)
+    if cached is not None:
+        return cached
+    canonical = canonical_skill(key)
+    if canonical is None:
+        result = (key,) if key else ()
+    else:
+        members = tuple(member for member in SKILL_FAMILIES.get(canonical, ()) if member in SKILLS)
+        result = (canonical, *members)
+    _RELATED_CACHE[key] = result
+    return result
 
 
 _FORM_PATTERN_CACHE: dict[str, re.Pattern[str]] = {}
@@ -303,7 +390,12 @@ def _form_pattern(form: str) -> re.Pattern[str]:
         if re.search(r"[a-z0-9]", form):
             pattern = _boundary_regex(form)
         else:
-            pattern = re.compile(re.escape(form))
+            # مرز واژه‌ی فارسی با پسوندهای رایج (وردپرسی، پایتون‌ها)؛ بدون این مرز،
+            # «گیت» داخل «گیتار» و «نود» داخل «نودل» به‌اشتباه مهارت شناخته می‌شد.
+            escaped = re.escape(form).replace(r"\ ", r"\s+")
+            pattern = re.compile(
+                r"(?<![\u0600-\u06FF])" + escaped + r"(?:ی|ها|های|هایی|ای|ان)?(?![\u0600-\u06FF])"
+            )
         _FORM_PATTERN_CACHE[form] = pattern
     return pattern
 
@@ -347,6 +439,76 @@ def text_has_skill(
     return False
 
 
+_TEXT_PREFIX_NEG_RE = re.compile(
+    r"(?<![\w])(?:بدون|به\s+جز|به\s+غیر\s+از|غیر\s+از|عدم(?:\s+نیاز(?:\s+به)?)?"
+    r"|بی\s+نیاز(?:\s+(?:از|به))?|without|except)"
+    r"(?:\s+(?:نیاز\s+به|نیاز|طراحی|استفاده\s+از|استفاده|کار\s+با|کدنویسی\s+با|از|به)){0,3}\s*$",
+    re.IGNORECASE,
+)
+
+
+def text_has_skill_positive(
+    text: str,
+    skill: str,
+    detected: list[tuple[int, int, str]] | None = None,
+) -> bool:
+    """آیا متن پروژه شواهد *مثبت* از نیاز به این مهارت دارد؟
+
+    تطبیق متنی با اولویت aliasهای بلندتر مثل ``text_has_skill`` است، اما
+    عبارت‌های منفی («بدون طراحی رابط کاربری»، «طراحی UI نیاز ندارد») شاهد
+    مثبت حساب نمی‌شوند. نبود اطلاعات هم شاهد مثبت نیست؛ فقط ذکر مثبت مهارت
+    (یا تگ مهارت در لایه‌ی API) مبنا قرار می‌گیرد.
+    """
+    normalized = normalize(skill)
+    forms = skill_forms(normalized)
+    if not forms:
+        return False
+    requested = set(forms)
+    if detected is None:
+        detected = detect_skills(text)
+    for form in forms:
+        for match in _form_pattern(form).finditer(text):
+            start, end = match.span()
+            shadowed = False
+            for alias_start, alias_end, canonical in detected:
+                if alias_start != start or alias_end <= end:
+                    continue
+                other = set(skill_forms(canonical))
+                if other and not (other & requested):
+                    shadowed = True
+                    break
+            if shadowed:
+                continue
+            prefix = text[max(0, start - 40):start]
+            if _TEXT_PREFIX_NEG_RE.search(prefix):
+                continue
+            suffix = text[end:min(len(text), end + 40)].lstrip(" \t،,؛;:.-")
+            if _POST_NEG_RE.search(suffix):
+                continue
+            return True
+    return False
+
+
+def positive_skill_mentions(text: str) -> list[tuple[int, int, str, str]]:
+    """همه‌ی ذکرهای *مثبت* مهارت‌ها در متن: (شروع، پایان، مهارت متعارف، عبارت).
+
+    ذکرهایی که در محدوده‌ی نفی قرار دارند («بدون React»، «Python نیاز نیست»)
+    شاهد درخواست مهارت نیستند و حذف می‌شوند. تطبیق با مرز واژه و طولانی‌ترین
+    alias است؛ بنابراین Java/JavaScript و React/React Native قاطی نمی‌شوند.
+    """
+    normalized = normalize(text)
+    results: list[tuple[int, int, str, str]] = []
+    for start, end, canonical in _find_skills(normalized):
+        prefix = normalized[max(0, start - 40):start]
+        if _TEXT_PREFIX_NEG_RE.search(prefix):
+            continue
+        suffix = normalized[end:min(len(normalized), end + 40)].lstrip(" \t،,؛;:.-")
+        if _POST_NEG_RE.search(suffix):
+            continue
+        results.append((start, end, canonical, normalized[start:end]))
+    return results
+
+
 def skill_label(skill: str) -> str:
     key = normalize(skill)
     for canonical, data in SKILLS.items():
@@ -388,9 +550,10 @@ _CATEGORY_REGEX = {
 
 def _find_categories(
     text: str, occupied: list[tuple[int, int]], excluded_spans: Iterable[tuple[int, int]] = ()
-) -> tuple[list[str], list[tuple[int, int]]]:
+) -> tuple[list[str], list[tuple[int, int]], set[str]]:
     scores: dict[str, float] = {}
     spans: list[tuple[int, int]] = []
+    implied: set[str] = set()
     excluded = list(excluded_spans)
     for slug, patterns in _CATEGORY_REGEX.items():
         for pattern, weight in patterns:
@@ -404,12 +567,14 @@ def _find_categories(
                     continue
                 scores[slug] = max(scores.get(slug, 0.0), weight)
                 spans.append(span)
+                if same_as_skill:
+                    implied.add(slug)
     ordered = sorted(
         scores.items(),
         key=lambda item: (-item[1], categories.ORDER.index(item[0]) if item[0] in categories.ORDER else 999),
     )
     selected = [slug for slug, _ in ordered[:3] if slug in categories.SLUGS and slug != "other"]
-    return selected, spans
+    return selected, spans, implied
 
 
 # ---------------------------------------------------------------------------
@@ -746,11 +911,28 @@ def _extract_exact_skills(text: str) -> tuple[bool, list[tuple[int, int]]]:
 # ---------------------------------------------------------------------------
 
 _EXCLUDE_RE = re.compile(
-    r"(?<![\w])(?:بدون|به\s+جز|به\s+غیر\s+از|غیر\s+از|غیر|نه|without|except)(?![\w])",
+    r"(?<![\w])(?:بدون|به\s+جز|به\s+غیر\s+از|غیر\s+از|غیر|نه|عدم(?:\s+نیاز(?:\s+به)?)?"
+    r"|بی\s+نیاز(?:\s+(?:از|به))?|without|except|no\s+need\s+for)(?![\w])",
     re.IGNORECASE,
 )
+# نفی پیشین موضعی (فقط همان مهارت، نه فهرست بعدی): «نمی‌خوام طراحی UI...».
+_PREFIX_NEG_LOCAL_RE = re.compile(
+    r"(?<![\w])(?:نمی\s*خوام|نمی\s*خواه\w*|نمیخوام|نمیخواه\w*|نخوام|نخواه\w*"
+    r"|لازم\s+نیست|لازم\s+نباش\w*|نیاز\s+نیست|نیاز\s+ندار\w*|نیازی\s+نیست|نیازی\s+ندار\w*"
+    r"|احتیاج(?:ی)?\s+نیست|احتیاج(?:ی)?\s+ندار\w*|مورد\s+نیاز\s+نیست|مجاز\s+نیست)(?![\w])",
+    re.IGNORECASE,
+)
+# نفی پسین: «طراحی رابط کاربری نداشته باشه / نمی‌خوام / لازم نیست».
+_POST_NEG_RE = re.compile(
+    r"^\s*(?:را|رو|هم|نیز|دیگه|دیگر|اصلا|هیچ|مطلقا|خیلی)?\s*"
+    r"(?:نداشته(?:\s+باش\w*)?|ندار\w*|نمی\s*خوام|نمی\s*خواه\w*|نمیخوام|نمیخواه\w*"
+    r"|نخوام|نخواه\w*|لازم\s+نیست|لازم\s+نباش\w*|لازم\s+ندار\w*"
+    r"|نیاز\s+نیست|نیاز\s+نباش\w*|نیاز\s+ندار\w*|نیازی\s+نیست|نیازی\s+ندار\w*"
+    r"|احتیاج(?:ی)?\s+نیست|احتیاج(?:ی)?\s+ندار\w*|مورد\s+نیاز\s+(?:نیست|نباش\w*)"
+    r"|نیست|ممنوعه?|نباش\w*)(?![\w])"
+)
 _OR_RE = re.compile(r"(?<![\w])(?:یا|or)(?![\w])", re.IGNORECASE)
-_AND_RE = re.compile(r"(?<![\w])(?:و|هم|and)(?![\w])", re.IGNORECASE)
+_AND_RE = re.compile(r"(?<![\w])(?:و|هم|همچنین|به\s+همراه|and|also)(?![\w])", re.IGNORECASE)
 _CLAUSE_RE = re.compile(r"(?:[;.!?]|(?<![\w])(?:اما|ولی|بلکه)(?![\w]))")
 _CONTRAST_RE = re.compile(r"(?<![\w])(?:اما|ولی|بلکه)(?![\w])")
 
@@ -774,8 +956,17 @@ def _group_skills(
     excluded_mode = False
     first_included = True
 
-    for start, end, canonical in mentions:
+    for index, (start, end, canonical) in enumerate(mentions):
         prefix = text[previous_end:start]
+        next_start = mentions[index + 1][0] if index + 1 < len(mentions) else len(text)
+        suffix = text[end:next_start]
+        clause_break = _CLAUSE_RE.search(suffix)
+        if clause_break:
+            suffix = suffix[:clause_break.start()]
+        suffix_match = _POST_NEG_RE.search(suffix)
+        suffix_negative = bool(suffix_match)
+        prefix_local_negative = bool(_PREFIX_NEG_LOCAL_RE.search(prefix))
+
         if _CLAUSE_RE.search(prefix):
             excluded_mode = False
         if _EXCLUDE_RE.search(prefix):
@@ -783,13 +974,17 @@ def _group_skills(
         elif excluded_mode and _CONTRAST_RE.search(prefix):
             excluded_mode = False
 
-        if excluded_mode:
+        # نفی پسین/پیشین موضعی فقط برای همان مهارت است و به مهارت‌های بعدی
+        # سرایت نمی‌کند؛ نفی پیشین کلاسیک (مثل «بدون Django و Laravel») ادامه دارد.
+        if excluded_mode or prefix_local_negative or suffix_negative:
             excluded.append(canonical)
         else:
             # نخستین مهارت شروع فهرست است؛ «و/یا» فقط بین مهارت‌ها معنا دارد.
             included.append((canonical, "start" if first_included else _connector(prefix)))
             first_included = False
-        previous_end = end
+        # عبارت نفی پسین متعلق به همین مهارت است و از prefix مهارت بعدی حذف
+        # می‌شود تا به‌اشتباه به‌عنوان نفی پیشین مهارت بعدی خوانده نشود.
+        previous_end = end + suffix_match.end() if suffix_match else end
 
     exact, exact_spans = _extract_exact_skills(text)
     modes = {connector for _, connector in included if connector in {"and", "or"}}
@@ -844,6 +1039,18 @@ _STOPWORDS = {
     "خوب", "مناسب", "کافی", "زیاد", "کم", "بالا", "پایین", "ارزان", "گران",
     "مقرون", "صرفه", "محدودیت", "قیمت", "سلام", "درود", "hello", "hi",
     "موبایل", "اپلیکیشن", "اپلیکشن", "وب",
+    "همچنین", "همراه", "به همراه", "بعلاوه", "علاوه", "also", "plus", "اینکه",
+    # افعال کمکی و نشانه‌های نفی که نباید به عبارت جست‌وجوی متنی تبدیل شوند.
+    "می", "نمی", "خوام", "خواهم", "خوای", "خواد", "خواهد", "خواهیم", "خواهند",
+    "میخوام", "میخواهم", "میخواد", "میخواهد", "نمیخوام", "نمیخواهم", "نمیخواد", "نمیخواهد",
+    "بخوام", "بخواهم", "بخوای", "بخواد", "بخواهد", "بخواهیم", "بخواهند",
+    "نخوام", "نخواهم", "نخوای", "نخواد", "نخواهد",
+    "نداشته", "ندارد", "ندارم", "نداره", "نداری", "ندارند", "نداریم",
+    "نباشه", "نباشد", "نباشند", "نیست", "نیستند",
+    "باشن", "باشین", "باشید", "باشیم", "باشند", "بشه", "بشن", "بشود", "بشوند", "اش", "ام", "ات", "مون", "تون", "شون",
+    "نیاز", "نیازی", "لازم", "احتیاج", "احتیاجی", "ممنوع", "ممنوعه", "عدم",
+    "دارم", "داره", "دارد", "دارند", "داریم", "داشته", "داشتن",
+    "انجام", "بدم", "بده", "بدید", "بدیم", "کنه", "کنیم", "کنند", "کند", "کنی", "کردن", "کرد",
 }
 _STOPWORD_RE = re.compile(
     r"(?<![\w])(?:" + "|".join(re.escape(word) for word in sorted(_STOPWORDS, key=len, reverse=True)) + r")(?![\w])"
@@ -886,7 +1093,7 @@ def _search_remainder(text: str, spans: Iterable[tuple[int, int]]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _to_api_params(filters: dict[str, Any]) -> dict[str, Any]:
+def _to_api_params(filters: dict[str, Any], implied_categories: Iterable[str] = ()) -> dict[str, Any]:
     params: dict[str, Any] = {}
     if filters.get("search"):
         params["search"] = filters["search"]
@@ -894,7 +1101,13 @@ def _to_api_params(filters: dict[str, Any]) -> dict[str, Any]:
     if source != "all":
         params["source"] = source
     if filters.get("categories"):
-        params["category"] = ",".join(filters["categories"])
+        # دسته‌ای که عیناً از عبارت یک مهارت آمده، فیلتر سخت نمی‌شود؛ مهارت
+        # (به‌همراه خانواده و شاهد دسته‌بندی) همان نتیجه را می‌دهد و
+        # دسته‌بندیِ محاسبه‌شده‌ی ناهم‌خوان، پروژه‌ی مرتبط را حذف نمی‌کند.
+        implied = set(implied_categories)
+        cats = [slug for slug in filters["categories"] if slug not in implied]
+        if cats:
+            params["category"] = ",".join(cats)
     if filters.get("skills_all"):
         params["skills_all"] = ",".join(filters["skills_all"])
     if filters.get("skills_any"):
@@ -983,7 +1196,9 @@ def _parse_local(query: str) -> dict[str, Any]:
     excluded_spans = [
         (start, end) for start, end, canonical in skill_mentions if canonical in skills_excluded
     ]
-    category_slugs, category_spans = _find_categories(normalized, skill_spans, excluded_spans)
+    category_slugs, category_spans, implied_categories = _find_categories(
+        normalized, skill_spans, excluded_spans
+    )
     base_spans = _merge_spans([*skill_spans, *category_spans])
 
     # فیلترهای عددی روی متنی که مهارت/دسته از آن حذف شده‌اند.
@@ -1073,7 +1288,7 @@ def _parse_local(query: str) -> dict[str, Any]:
         "query": original,
         "normalized": normalized,
         "filters": filters,
-        "api_params": _to_api_params(filters),
+        "api_params": _to_api_params(filters, implied_categories),
         "skill_labels": labels,
         "needs_clarification": needs_clarification,
         "clarification_question": question,
