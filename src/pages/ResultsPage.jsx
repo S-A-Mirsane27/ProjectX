@@ -114,7 +114,7 @@ export default function ResultsPage({ mode = 'search' }) {
 
   if (!user) {
     return (
-      <div className="px-empty px-empty--page"><Icon name={saved ? 'star' : 'search'} size={40} /><h2>{saved ? 'ذخیره‌های تو اینجا نمایش داده می‌شوند' : 'برای دیدن فرصت‌ها وارد شو'}</h2>
+      <div className="px-empty px-empty--page"><Icon name={saved ? 'bookmark' : 'search'} size={40} /><h2>{saved ? 'ذخیره‌های تو اینجا نمایش داده می‌شوند' : 'برای دیدن فرصت‌ها وارد شو'}</h2>
         <p>{saved ? 'وارد حساب کاربری شو تا فرصت‌های ذخیره‌شده‌ات را ببینی.' : 'فرصت‌ها بر اساس مهارت‌های پروفایل هر کاربر امتیازدهی می‌شوند.'}</p>
         <button type="button" className="px-btn px-btn--primary" onClick={() => openAuth('login')}>ورود / ثبت‌نام</button></div>
     )
@@ -156,7 +156,7 @@ export default function ResultsPage({ mode = 'search' }) {
 
         <OpportunityGrid {...feed} items={items} total={total} onLoadMore={feed.loadMore}
           emptyTitle={saved ? 'هنوز فرصتی ذخیره نکرده‌ای' : 'فرصتی با این شرایط پیدا نشد'}
-          emptyHint={saved ? 'روی ستاره‌ی هر فرصت بزن تا اینجا نگهداری شود.' : 'فیلترها یا عبارت جست‌وجو را تغییر بده.'}
+          emptyHint={saved ? 'روی آیکون ذخیره هر فرصت بزن تا اینجا نگهداری شود.' : 'فیلترها یا عبارت جست‌وجو را تغییر بده.'}
           action={saved ? <a className="px-btn px-btn--primary" href="#/">دیدن فرصت‌ها</a> : activeCount ? <button type="button" className="px-btn px-btn--outline" onClick={reset}>پاک کردن فیلترها</button> : null} />
       </div>
       <Drawer open={drawer} title="فیلترها" onClose={() => setDrawer(false)}

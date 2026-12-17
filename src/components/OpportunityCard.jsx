@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext'
 import { CATEGORIES } from '../lib/taxonomy'
 import { faNum, formatBudget, scoreTier, sourceLabel, timeLabel } from '../lib/format'
 
-export default function OpportunityCard({ opp }) {
+export default function OpportunityCard({ opp, featured = false }) {
   const { stateOf, toggleSave, openDetail } = useApp()
   const saved = stateOf(opp) === 'saved'
   const cat = CATEGORIES[opp.category] || CATEGORIES.other
@@ -13,13 +13,21 @@ export default function OpportunityCard({ opp }) {
   const fit = opp.fit_score ?? opp.score
 
   return (
-    <article className="px-card" onClick={() => openDetail(opp)}>
+    <article className={`px-card ${featured ? 'px-card--featured' : ''}`} onClick={() => openDetail(opp)}>
       <div className="px-card__media">
         <CategoryImage slug={opp.category} />
-        <button type="button" className={`px-star ${saved ? 'is-on' : ''}`} aria-pressed={saved}
-          aria-label={saved ? 'حذف از ذخیره‌ها' : 'ذخیره‌ی فرصت'} title={saved ? 'حذف از ذخیره‌ها' : 'ذخیره‌ی فرصت'}
-          onClick={(e) => { e.stopPropagation(); toggleSave(opp) }}>
-          <Icon name="star" size={19} fill={saved ? 'currentColor' : 'none'} />
+        {/* آیکون ذخیره — Bookmark (مستطیلی با بریدگی V) */}
+        <button
+          type="button"
+          className={`px-bookmark ${saved ? 'is-on' : ''}`}
+          aria-pressed={saved}
+          aria-label={saved ? 'حذف از ذخیره‌ها' : 'ذخیره‌ی فرصت'}
+          title={saved ? 'حذف از ذخیره‌ها' : 'ذخیره‌ی فرصت'}
+          onClick={(e) => { e.stopPropagation(); toggleSave(opp) }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+          </svg>
         </button>
         <span className="px-card__source">{sourceLabel(opp.source)}</span>
       </div>
@@ -35,7 +43,7 @@ export default function OpportunityCard({ opp }) {
         </ul>
 
         {opp.skills?.length > 0 && (
-          <div className="px-card__skills">{opp.skills.slice(0, 2).map((s) => <span key={s} className="px-chip">{s}</span>)}</div>
+          <div className="px-card__skills">{opp.skills.slice(0, 3).map((s) => <span key={s} className="px-chip">{s}</span>)}</div>
         )}
 
         <div className="px-card__foot">

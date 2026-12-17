@@ -16,17 +16,19 @@ import security
 import search_parser
 import skill_extraction
 from connectors import connector_ponisha, connector_karlancer, connector_parscoders
-
 app = FastAPI(title="ProjectX - Freelance Opportunity Radar", version="2.0.0")
+from fastapi.staticfiles import StaticFiles
+# سرو فایل‌های استاتیک (آواتارها)
+_static_dir = Path(__file__).resolve().parent.parent / "public"
+if _static_dir.exists():
+    app.mount("/avatars", StaticFiles(directory=_static_dir / "avatars"), name="avatars")
 allowed_origins = [x.strip() for x in os.getenv("PROJECTX_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 # Register the origin guard before CORS so the CORS middleware stays outermost
 # and still decorates guard rejections with the proper headers.
 app.add_middleware(security.OriginGuardMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_credentials=True, allow_methods=["GET","POST","PATCH","DELETE"], allow_headers=["Content-Type"])
-
 @app.on_event("startup")
 def startup(): database.init_db()
-
 class RegisterInput(BaseModel):
     email: EmailStr
     name: str = Field(min_length=2, max_length=80)
@@ -48,8 +50,6 @@ class SearchParseInput(BaseModel):
     # سقف نهایی در search_parser هم بررسی می‌شود؛ این‌جا فقط از ورودی‌های
     # بسیار بزرگ جلوگیری می‌کند.
     query: str = Field(min_length=1, max_length=2000)
-
-
 def pw_hash(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310000)
@@ -90,14 +90,11 @@ def auth_user(request: Request):
 def admin_user(user=Depends(auth_user)):
     if user.get("account_role") != "admin": raise HTTPException(403,"دسترسی مدیر لازم است.")
     return user
-
 def _norm_text(value):
     text = str(value or "").casefold().strip()
     text = text.replace("‌", " ").replace("ـ", "")
     text = re.sub(r"\s+", " ", text)
     return text
-
-
 _SKILL_ALIASES = {
     "js": ("javascript", "js"),
     "javascript": ("javascript", "js"),
@@ -110,8 +107,6 @@ _SKILL_ALIASES = {
     "wordpress": ("wordpress", "وردپرس"),
     "وردپرس": ("wordpress", "وردپرس"),
 }
-
-
 def _contains_term(text, term):
     term = _norm_text(term)
     if not term:
@@ -121,11 +116,8 @@ def _contains_term(text, term):
         escaped = re.escape(term).replace(r"\ ", r"\s+")
         return bool(re.search(r"(?<![a-z0-9])" + escaped + r"(?![a-z0-9])", text))
     return term in text
-
-
 def _search_terms(text):
     """عبارت آزاد را به ترم‌های نرمال تبدیل می‌کند (منطق AND قابل پیش‌بینی).
-
     اگر کل عبارت یک نام/alias مهارت باشد (مثل «ری‌اکت»)، به‌جای تقسیم حرف‌به‌حرف
     با واژگان مهارت تطبیق داده می‌شود تا شکل فارسی/انگلیسی و نیم‌فاصله هر دو
     پیدا شوند و React با React Native یا Java با JavaScript قاطی نشود.
@@ -139,34 +131,24 @@ def _search_terms(text):
         for token in re.split(r"[\s,;:.!?()\[\]{}\"'`«»]+", normalized)
         if len(token) >= 2
     ]
-
-
 def _search_term_matches(text, term, detected=None):
     kind, value = term
     if kind == "skill":
         return search_parser.text_has_skill(text, value, detected)
     return _contains_term(text, value)
-
-
 def _skill_forms(skill):
     normalized = _norm_text(skill)
     return _SKILL_ALIASES.get(normalized, (normalized,))
-
-
 EVIDENCE_STRENGTH = {"tag": 1.0, "title": 0.9, "description": 0.55, "category": 0.3}
 RELATED_FACTOR = 0.6
 EVIDENCE_LABELS = {
     "tag": "تگ رسمی منبع", "title": "عنوان پروژه", "description": "توضیحات پروژه",
     "category": "هم‌دسته‌بودن با مهارت",
 }
-
-
 @lru_cache(maxsize=2048)
 def _normalized_forms(normalized_skill):
     forms = search_parser.skill_forms(normalized_skill) or _SKILL_ALIASES.get(normalized_skill, (normalized_skill,))
     return tuple(categories.normalize(form) for form in forms if form)
-
-
 def _make_ctx(title, description, tags, meta_json="[]"):
     """متن‌های نرمال‌شده‌ی یک فرصت برای سنجش شاهد مهارت (بدون SQL)."""
     try:
@@ -183,33 +165,24 @@ def _make_ctx(title, description, tags, meta_json="[]"):
         "title_det": None, "desc_det": None, "tags_det": None,
         "title_skills": None, "desc_skills": None, "tags_skills": None,
     }
-
-
 def _ctx_tag_skills(ctx):
     """مهارت‌های متعارفِ موجود در متن تگ‌های رسمی (تگ، شاهد صریح است؛ بدون فیلتر ابهام)."""
     if ctx["tags_skills"] is None:
         ctx["tags_skills"] = {canonical for _, _, canonical in _ctx_detected(ctx, "tags")}
     return ctx["tags_skills"]
-
-
 def _ctx_skills(ctx, field):
     """مهارت‌های متعارفِ ذکرشده‌ی مثبت و غیرمبهم در عنوان/توضیحات (یک‌بار محاسبه)."""
     key = f"{field}_skills"
     if ctx[key] is None:
         ctx[key] = skill_extraction.free_text_skills(ctx[field])
     return ctx[key]
-
-
 def _ctx_detected(ctx, field):
     key = f"{field}_det"
     if ctx[key] is None:
         ctx[key] = search_parser.detect_skills(ctx["tags_text" if field == "tags" else field])
     return ctx[key]
-
-
 def _skill_level(ctx, skill, exact=False):
     """قوی‌ترین شاهد *مثبت* یک مهارت: tag | title | description | None.
-
     - tag: برابری با تگ رسمی منبع (یا مهارت استاندارد برگرفته از تگ).
     - exact فقط شاهد tag را می‌پذیرد.
     - ذکر منفی («بدون X») شاهد نیست و نبود اطلاعات هم شاهد منفی نیست.
@@ -239,11 +212,8 @@ def _skill_level(ctx, skill, exact=False):
     if ctx["desc"] and search_parser.text_has_skill_positive(ctx["desc"], normalized, _ctx_detected(ctx, "desc")):
         return "description"
     return None
-
-
 def _skill_filter_evidence(ctx, skill, exact=False, category="", allow_category=True):
     """بهترین شاهد یک فیلتر مهارت با احتساب خانواده‌ی کنترل‌شده؛ None اگر شاهدی نیست.
-
     - exact_skills فقط برابری تگ را می‌سنجد و توسعه‌ی معنایی را دور می‌زند.
     - در حالت عادی مهارت پایه، فریم‌ورک‌های همان خانواده را هم می‌گیرد (Python → Django)
       ولی با ضریب ``RELATED_FACTOR`` تا شاهد ضعیف‌تر از مهارت اصلی امتیاز کامل نگیرد.
@@ -265,8 +235,6 @@ def _skill_filter_evidence(ctx, skill, exact=False, category="", allow_category=
         if canonical and category and category in categories.skill_categories(canonical):
             best = {"level": "category", "strength": EVIDENCE_STRENGTH["category"], "via": canonical, "related": False}
     return best
-
-
 def _skill_reason(skill, evidence):
     if evidence["related"]:
         label = f"فناوری مرتبط: {evidence['via']} (از خانواده‌ی {skill})"
@@ -277,8 +245,6 @@ def _skill_reason(skill, evidence):
         "details": EVIDENCE_LABELS[evidence["level"]],
         "strength": round(evidence["strength"] * 100),
     }
-
-
 def _dedupe_text_key(item):
     """کلید متنی یکسان‌سازی آگهی تکراری میان منابع مختلف (عنوان + توضیح)."""
     title = re.sub(r"\s+", " ", categories.normalize(item.get("title") or "")).strip()
@@ -286,8 +252,6 @@ def _dedupe_text_key(item):
     if title and desc:
         return (title, desc)
     return None
-
-
 def _dedupe_url_key(item):
     """کلید یکسان‌سازی بر اساس URL (بدون میزبان www و اسلش انتهایی)."""
     url = str(item.get("url") or "").strip()
@@ -297,8 +261,6 @@ def _dedupe_url_key(item):
     host = parsed.netloc.lower().removeprefix("www.")
     path = parsed.path.rstrip("/")
     return host + path
-
-
 def _result_richness(item):
     return (
         1 if item.get("budget_value") is not None else 0,
@@ -308,11 +270,8 @@ def _result_richness(item):
         item.get("score") or 0,
         item.get("id") or 0,
     )
-
-
 def _dedupe_results(results):
     """تکراری‌های واقعی را حذف می‌کند و آگهی‌های مستقل را نگه می‌دارد.
-
     - URL یکسان همیشه تکراری است.
     - عنوان و توضیح یکسان از «دو منبع مختلف» یک پروژه‌ی تجمیعی است و فقط
       غنی‌ترین ردیف نگه داشته می‌شود.
@@ -328,13 +287,11 @@ def _dedupe_results(results):
                 continue
             seen_urls.add(url_key)
         unique.append(item)
-
     groups = {}
     for item in unique:
         text_key = _dedupe_text_key(item)
         if text_key:
             groups.setdefault(text_key, []).append(item)
-
     dropped = set()
     for items in groups.values():
         sources = {item.get("source") for item in items}
@@ -345,20 +302,14 @@ def _dedupe_results(results):
             if item is not best:
                 dropped.add(id(item))
     return [item for item in unique if id(item) not in dropped]
-
-
 SCORE_WEIGHTS = {"fit": 0.70, "freshness": 0.12, "competition": 0.10, "budget": 0.08}
 FIT_PARTS = {"skills": 55, "keywords": 25, "role": 20}
-
-
 def _tier(value, steps):
     """steps: [(upper_bound_exclusive, score), ...] + پایان با امتیاز بیشینه."""
     for bound, score in steps:
         if value < bound:
             return score
     return steps[-1][1]
-
-
 def _freshness_component(age):
     if age is None:
         return None, "زمان انتشار مشخص نبود؛ در امتیاز لحاظ نشد."
@@ -366,8 +317,6 @@ def _freshness_component(age):
         if age <= limit:
             return value, f"{age} روز"
     return 0, f"{age} روز"
-
-
 def _competition_component(proposals):
     if proposals is None:
         return None, "تعداد پیشنهاد مشخص نبود؛ در امتیاز لحاظ نشد."
@@ -380,8 +329,6 @@ def _competition_component(proposals):
     if proposals <= 40:
         return 35, f"{proposals} پیشنهاد؛ رقابت بالا"
     return 15, f"{proposals} پیشنهاد؛ رقابت بسیار بالا"
-
-
 def _budget_component(value):
     if value is None:
         return None, "بودجه نامشخص؛ در امتیاز لحاظ نشد."
@@ -394,11 +341,8 @@ def _budget_component(value):
     if value < 8_000_000:
         return 85, f"{value:,} تومان"
     return 100, f"{value:,} تومان؛ بودجه بالا"
-
-
 def score_opportunity(item, skills, keywords, specialty=""):
     """امتیاز اولویت ۰ تا ۱۰۰؛ شفاف، قابل توضیح و بدون وابستگی به سرویس بیرونی.
-
     تناسب (fit، وزن ۷۰٪) = مهارت‌ها (حداکثر ۵۵) + کلیدواژه‌ها (۲۵) + تخصص/عنوان (۲۰):
     - مهارت پروفایل با شاهد تگ رسمی ۱٫۰، عنوان ۰٫۹، توضیحات ۰٫۵۵ امتیاز می‌گیرد و
       فناوری هم‌خانواده (مثلاً Django برای Python) فقط ۶۰٪ همان مقدار.
@@ -414,7 +358,6 @@ def score_opportunity(item, skills, keywords, specialty=""):
     profile_skills = [_norm_text(x) for x in skills if _norm_text(x)]
     profile_keywords = [_norm_text(x) for x in keywords if _norm_text(x)]
     ctx = _make_ctx(item.get("title"), item.get("description"), item.get("skills") or [], item.get("skills_meta_json") or "[]")
-
     matched_skills, strengths = [], []
     for skill in profile_skills:
         evidence = _skill_filter_evidence(ctx, skill, False, "", allow_category=False)
@@ -425,7 +368,6 @@ def score_opportunity(item, skills, keywords, specialty=""):
             )
     top = sorted(strengths, reverse=True)[:2]
     skill_component = min(FIT_PARTS["skills"], round(FIT_PARTS["skills"] * sum(top) / max(1, min(2, len(profile_skills)))))
-
     keyword_hits, keyword_value = [], 0.0
     tags_text = " ".join(source_skills)
     for kw in profile_keywords:
@@ -436,7 +378,6 @@ def score_opportunity(item, skills, keywords, specialty=""):
             keyword_value += 0.5
             keyword_hits.append(kw)
     keyword_component = min(FIT_PARTS["keywords"], round(FIT_PARTS["keywords"] * keyword_value / max(1, min(3, len(profile_keywords)))))
-
     specialty = _norm_text(specialty)
     role_value = 0.0
     if specialty and specialty not in ("برنامه نویس وب", "برنامه‌نویس وب"):
@@ -453,16 +394,13 @@ def score_opportunity(item, skills, keywords, specialty=""):
         elif any(_contains_term(description, x) for x in web_terms):
             role_value = 0.4
     role_component = round(FIT_PARTS["role"] * role_value)
-
     fit_score = max(0, min(100, skill_component + keyword_component + role_component))
-
     fresh_score, fresh_detail = _freshness_component(item.get("age_days"))
     comp_score, comp_detail = _competition_component(item.get("proposal_count"))
     budget_value = item.get("budget_value")
     if budget_value is None:
         budget_value = _budget_value(item.get("budget"))
     budget_score, budget_detail = _budget_component(budget_value)
-
     context = {"freshness": fresh_score, "competition": comp_score, "budget": budget_score}
     known_weight = sum(SCORE_WEIGHTS[name] for name, value in context.items() if value is not None)
     context_total = sum(SCORE_WEIGHTS[name] * value for name, value in context.items() if value is not None)
@@ -471,7 +409,6 @@ def score_opportunity(item, skills, keywords, specialty=""):
     completeness = known_weight / context_weight
     confidence = round(0.9 + 0.1 * completeness, 3)
     priority_score = max(0, min(100, round(raw * confidence)))
-
     reasons = [
         {"points": skill_component, "label": "تطابق مهارت‌ها (تناسب)", "details": "، ".join(matched_skills) or "مهارتی از پروفایل تطبیق نیافت"},
         {"points": keyword_component, "label": "تطابق کلیدواژه‌ها (تناسب)", "details": ", ".join(keyword_hits) or "کلیدواژه‌ای تطبیق نیافت"},
@@ -495,15 +432,12 @@ def score_opportunity(item, skills, keywords, specialty=""):
         "weights": {"fit": 70, "freshness": 12, "competition": 10, "budget": 8},
     }
     return priority_score, reasons, components
-
-
 @app.get("/api/health")
 def health():
     try:
         c=database.get_connection(); c.execute("SELECT 1").fetchone(); c.close(); db="connected"
     except Exception: db="error"
     return {"status":"ok" if db=="connected" else "degraded","project":"ProjectX","database":db,"sources":["ponisha","karlancer","parscoders"]}
-
 @app.post("/api/auth/register")
 def register(p:RegisterInput, request: Request, response: Response):
     if rate_limit.ENABLED:
@@ -584,7 +518,6 @@ def logout(request: Request, response: Response):
             conn.close()
     security.clear_session_cookie(response, request)
     return {"ok":True}
-
 async def _verify_password_change_identity(p, user) -> bool:
     # A session alone is never enough. Accounts that have a password must present
     # it; Google-only accounts must present a fresh, valid Google credential that
@@ -599,7 +532,6 @@ async def _verify_password_change_identity(p, user) -> bool:
         if exc.status_code == 503: raise
         return False
     return bool(info.get("sub")) and info["sub"] == user["google_sub"]
-
 @app.post("/api/auth/set-password")
 async def set_password(p:PasswordSetInput, request: Request, response: Response, user=Depends(auth_user)):
     reauth_key = rate_limit.user_key("pwchange", user["id"])
@@ -630,7 +562,6 @@ async def set_password(p:PasswordSetInput, request: Request, response: Response,
     finally: conn.close()
     security.set_session_cookie(response, request, token, expires)
     return {"ok":True,"revoked_sessions":revoked,"user":user_public(row)}
-
 @app.post("/api/auth/logout-all")
 def logout_all(request: Request, response: Response, user=Depends(auth_user)):
     conn=database.get_connection()
@@ -638,26 +569,68 @@ def logout_all(request: Request, response: Response, user=Depends(auth_user)):
     conn.commit(); conn.close()
     security.clear_session_cookie(response, request)
     return {"ok":True,"revoked_sessions":revoked}
-
 @app.get("/api/users/me")
 def me(user=Depends(auth_user)): return user_public(user)
 @app.patch("/api/users/me")
 def update_profile(p:ProfileUpdateInput,user=Depends(auth_user)):
     conn=database.get_connection(); conn.execute("UPDATE users SET name=?,specialty=?,skills=?,keywords=? WHERE id=?",(p.name.strip(),p.specialty.strip(),p.skills,p.keywords,user["id"])); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(user["id"],)).fetchone(); conn.close(); return user_public(row)
-
+# آپلود تصویر پروفایل — ذخیره در public/avatars با نام یکتا
+import uuid
+from fastapi import UploadFile, File
+AVATAR_DIR = Path(__file__).resolve().parent.parent / "public" / "avatars"
+AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+ALLOWED_AVATAR_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
+MAX_AVATAR_SIZE = 5 * 1024 * 1024  # 5MB
+@app.post("/api/users/me/avatar")
+async def upload_avatar(file: UploadFile = File(...), user=Depends(auth_user)):
+    # اعتبارسنجی نوع فایل
+    content_type = file.content_type or ""
+    if content_type not in ALLOWED_AVATAR_TYPES:
+        raise HTTPException(400, "فرمت تصویر مجاز نیست. فقط JPEG، PNG، WebP یا GIF.")
+    # خواندن و اعتبارسنجی حجم
+    content = await file.read()
+    if len(content) > MAX_AVATAR_SIZE:
+        raise HTTPException(400, "حجم تصویر بیش از ۵ مگابایت است.")
+    # حذف تصویر قبلی اگر وجود داشته
+    conn = database.get_connection()
+    row = conn.execute("SELECT avatar_url FROM users WHERE id=?", (user["id"],)).fetchone()
+    if row and row["avatar_url"] and row["avatar_url"].startswith("/avatars/"):
+        old_path = AVATAR_DIR / Path(row["avatar_url"]).name
+        if old_path.exists():
+            old_path.unlink()
+    # ذخیره تصویر جدید
+    ext = ALLOWED_AVATAR_TYPES[content_type]
+    filename = f"{user['id']}_{uuid.uuid4().hex[:12]}{ext}"
+    filepath = AVATAR_DIR / filename
+    filepath.write_bytes(content)
+    # به‌روزرسانی avatar_url در دیتابیس
+    avatar_url = f"/avatars/{filename}"
+    conn.execute("UPDATE users SET avatar_url=? WHERE id=?", (avatar_url, user["id"]))
+    conn.commit()
+    row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+    conn.close()
+    return user_public(row)
+@app.delete("/api/users/me/avatar")
+def delete_avatar(user=Depends(auth_user)):
+    conn = database.get_connection()
+    row = conn.execute("SELECT avatar_url FROM users WHERE id=?", (user["id"],)).fetchone()
+    if row and row["avatar_url"] and row["avatar_url"].startswith("/avatars/"):
+        filepath = AVATAR_DIR / Path(row["avatar_url"]).name
+        if filepath.exists():
+            filepath.unlink()
+    conn.execute("UPDATE users SET avatar_url='' WHERE id=?", (user["id"],))
+    conn.commit()
+    row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+    conn.close()
+    return user_public(row)
 CONNECTORS={"ponisha":connector_ponisha.fetch_projects,"karlancer":connector_karlancer.fetch_projects,"parscoders":connector_parscoders.fetch_projects}
-
-
 def _opt_int(value):
     try:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
-
-
 def _store_item(conn, key, item):
     """یک آیتم کانکتور را بدون از دست دادن داده‌ی معتبر قبلی ذخیره می‌کند.
-
     - مقدار ناموجود (None) هرگز جایگزین مقدار معتبر قبلی نمی‌شود.
     - ``proposal_count`` فقط وقتی تغییر می‌کند که منبع مقدار صریح داده باشد (۰ هم معتبر است).
     - مهارت‌های استاندارد (با منبع و روش استخراج) همراه ردیف ذخیره می‌شوند.
@@ -673,26 +646,21 @@ def _store_item(conn, key, item):
         "ORDER BY (source_project_id=?) DESC, id LIMIT 1",
         (key, project_id, url, like, like, project_id),
     ).fetchone()
-
     old_skills = json.loads(old["skills"] or "[]") if old else []
     skills = [str(s) for s in (item.get("skills") or []) if str(s).strip()] or old_skills
     description = str(item.get("description") or "").strip() or (old["description"] if old else "")
-
     new_budget_type = item.get("budget_type") or ("unknown" if str(item.get("budget") or "نامشخص") == "نامشخص" else "max_only")
     budget_text = item.get("budget") or "نامشخص"
     budget_min, budget_max, budget_type = _opt_int(item.get("budget_min")), _opt_int(item.get("budget_max")), new_budget_type
     if budget_type == "unknown" and old and _budget_value(old["budget"]) is not None:
         budget_text, budget_type = old["budget"], old["budget_type"] if old["budget_type"] not in (None, "unknown") else "max_only"
         budget_min, budget_max = old["budget_min"], old["budget_max"] if old["budget_max"] is not None else _budget_value(old["budget"])
-
     proposals = _opt_int(item.get("proposal_count"))
     proposals_changed = proposals is not None
     if proposals is None and old:
         proposals = old["proposal_count"]
-
     def keep(name):
         return item.get(name) if item.get(name) is not None else (old[name] if old else None)
-
     skills_meta = skill_extraction.extract(title, description, skills)
     fingerprint = json.dumps({
         "title": title, "description": description, "budget": budget_text,
@@ -703,7 +671,6 @@ def _store_item(conn, key, item):
     fields_json = json.dumps(item.get("source_fields") or {}, ensure_ascii=False, sort_keys=True, default=str)
     meta_json = json.dumps(skills_meta, ensure_ascii=False)
     published = item.get("published_text", "") or ""
-
     if old:
         conn.execute(
             """UPDATE opportunities SET title=?,description=?,url=?,skills=?,budget=?,budget_min=?,budget_max=?,
@@ -732,8 +699,6 @@ def _store_item(conn, key, item):
          item.get("source_created_at"), item.get("deadline"), item.get("project_type"), meta_json),
     )
     return "new"
-
-
 @app.post("/api/agent/run")
 async def run_collectors(source:str="all",demo:bool=False,user=Depends(admin_user)):
     selected=list(CONNECTORS) if source=="all" else [source]
@@ -764,7 +729,6 @@ async def run_collectors(source:str="all",demo:bool=False,user=Depends(admin_use
             conn.close()
         overall.append({"source":key,"status":status,"items_found":len(items),"items_new":new,"items_updated":updated,"items_failed":failed,"error":error,"stats":getattr(items,"stats",{})})
     return {"results":overall,"items_found":sum(x["items_found"] for x in overall),"items_new":sum(x["items_new"] for x in overall)}
-
 def _budget_value(text):
     """بودجه‌ی متنی (مثل «۴۲,۰۰۰,۰۰۰ تومان») را به عدد تومان تبدیل می‌کند؛ نامشخص ← None."""
     raw = str(text or "")
@@ -775,34 +739,23 @@ def _budget_value(text):
         return None
     value = int(digits)
     return value // 10 if "ریال" in raw else value
-
-
 def _parse_ts(value):
     try:
         return datetime.strptime(str(value)[:19], "%Y-%m-%d %H:%M:%S")
     except Exception:
         return None
-
-
 def _effective_ts(row):
     """زمان انتشار تقریبی: آخرین مشاهده منهای سن اعلام‌شده؛ اگر سن نامشخص بود، زمان دریافت."""
     seen = _parse_ts(row["last_seen_at"])
     if row["age_days"] is not None and seen:
         return seen - timedelta(days=row["age_days"])
     return _parse_ts(row["first_seen_at"]) or seen or datetime(1970, 1, 1)
-
-
 def _csv(value):
     return [x.strip() for x in str(value or "").split(",") if x.strip()]
-
-
 SORT_MODES = ("relevance", "fit", "priority", "newest", "competition")
-
-
 @app.post("/api/search/parse")
 def search_parse(p: SearchParseInput, user=Depends(auth_user)):
     """تحلیل عبارت فارسی به فیلترهای ساختاریافته؛ فقط استخراج، بدون جست‌وجو.
-
     احراز هویت با کوکی نشست انجام می‌شود و OriginGuard مانند سایر
     درخواست‌های POST روی /api اعمال می‌شود. هیچ Provider بیرونی فعال نیست.
     """
@@ -815,19 +768,13 @@ def search_parse(p: SearchParseInput, user=Depends(auth_user)):
         raise HTTPException(400, f"عبارت جست‌وجو حداکثر {exc.limit} نویسه است.")
     except search_parser.ProviderDisabled:
         raise HTTPException(503, "سرویس تحلیل زبان طبیعی در حال حاضر غیرفعال است.")
-
-
 NON_PROJECT_TITLES = ("پاداش برای مجری", "پروژه مخفی")
-
-
 def _row_budget_range(row):
     """(کف، سقف) بودجه‌ی یک ردیف؛ ستون‌های ساختاریافته اولویت دارند و بعد متن قدیمی."""
     text_value = _budget_value(row["budget"])
     high = row["budget_max"] if row["budget_max"] else text_value
     low = row["budget_min"] if row["budget_min"] else high
     return low, high
-
-
 @app.get("/api/opportunities")
 def opportunities(state: str = "all", min_score: int = 0, search: str = "", source: str = "all", limit: int = 15, offset: int = 0,
                   sort: str = "priority", category: str = "", skill: str = "", budget_min: int | None = None,
@@ -838,12 +785,10 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
     پارامترهای قدیمی (state, min_score, search, source, limit, offset) بدون تغییر کار می‌کنند.
     پارامترهای اختیاری: sort, category (چندتا با کاما), skill (چندتا با کاما), budget_min/max (تومان),
     min_fit, max_age_days, max_proposals. مقدار relevance مرتب‌سازی بر پایه‌ی قدرت ارتباط با جست‌وجو است.
-
     فیلترهای جست‌وجوی زبان طبیعی (همه اختیاری):
     skills_all (همه با هم)، skills_any (یکی کافی است)، skills_excluded (هیچ‌کدام نباشند)
     و exact_skills (فقط تگ رسمی). ردیف‌ها با SQL پارامتری و به‌صورت جریانی خوانده می‌شوند
     (بدون fetchall) و فقط نتایج منطبق در حافظه می‌مانند.
-
     شفافیت: هر نتیجه ``match_reasons`` (چرا مرتبط است) و ``match_score`` (۰–۱۰۰، قدرت شاهد) دارد.
     فیلتر بودجه/تعداد پیشنهاد روی ردیفی که آن اطلاعات را ندارد قابل ارزیابی نیست؛
     چنین ردیف‌هایی حذف می‌شوند ولی تعدادشان در ``unevaluated`` گزارش می‌شود.
@@ -988,8 +933,6 @@ def opportunities(state: str = "all", min_score: int = 0, search: str = "", sour
         item.pop("_ts", None); item.pop("_title_hit", None)
     return {"items": results[offset:offset + limit], "total": len(results), "limit": limit, "offset": offset,
             "has_more": offset + limit < len(results), "unevaluated": unevaluated}
-
-
 @app.get("/api/opportunities/facets")
 def opportunity_facets(user=Depends(auth_user)):
     """شمارش‌های واقعی برای فیلترها و صفحه‌ی دسته‌بندی‌ها (بدون تغییر در داده‌ها)."""
@@ -1007,8 +950,6 @@ def opportunity_facets(user=Depends(auth_user)):
         with_age += 1 if r["age_days"] is not None else 0
     return {"total": len(rows), "categories": by_cat, "sources": by_source,
             "with_budget": with_budget, "with_proposals": with_proposals, "with_age": with_age}
-
-
 @app.patch("/api/opportunities/{opp_id}/state")
 def update_state(opp_id:int,p:StateUpdate,user=Depends(auth_user)):
     if p.user_state not in ("new","saved","completed","rejected"): raise HTTPException(400,"وضعیت نامعتبر است.")
@@ -1016,7 +957,6 @@ def update_state(opp_id:int,p:StateUpdate,user=Depends(auth_user)):
 @app.get("/api/runs")
 def runs(user=Depends(auth_user)):
     conn=database.get_connection(); rows=conn.execute("SELECT * FROM agent_runs ORDER BY created_at DESC LIMIT 20").fetchall(); conn.close(); return [dict(r) for r in rows]
-
 @app.get("/api/admin/overview")
 def admin_overview(admin=Depends(admin_user)):
     conn=database.get_connection(); users=conn.execute("SELECT id,email,name,specialty,account_role,created_at,last_login_at FROM users ORDER BY created_at DESC LIMIT 100").fetchall();

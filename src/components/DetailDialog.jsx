@@ -79,7 +79,7 @@ export default function DetailDialog() {
           <div className="px-dialog__actions">
             <a className="px-btn px-btn--primary" href={opp.url} target="_blank" rel="noreferrer">مشاهده در {sourceLabel(opp.source)}<Icon name="external-link" size={17} /></a>
             <button type="button" className={`px-btn px-btn--outline ${saved ? 'is-saved' : ''}`} onClick={() => toggleSave(opp)} aria-pressed={saved}>
-              <Icon name="star" size={18} fill={saved ? 'currentColor' : 'none'} />{saved ? 'ذخیره شد' : 'ذخیره'}
+              <Icon name="bookmark" size={18} fill={saved ? 'currentColor' : 'none'} />{saved ? 'ذخیره شد' : 'ذخیره'}
             </button>
           </div>
         </div>

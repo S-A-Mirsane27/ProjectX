@@ -3,7 +3,7 @@ import './App.css'
 import { AppProvider, useApp } from './context/AppContext'
 import Header from './components/Header'
 import CategoryBar from './components/CategoryBar'
-import Sidebar from './components/Sidebar'
+import Footer from './components/Footer'
 import AuthModal from './components/AuthModal'
 import DetailDialog from './components/DetailDialog'
 import Toasts from './components/Toast'
@@ -36,7 +36,7 @@ function Router() {
 }
 
 function Shell() {
-  const { backendOnline, checkBackend, sidebarOpen } = useApp()
+  const { backendOnline, checkBackend } = useApp()
   return (
     <div className="px-app">
       <Header />
@@ -45,11 +45,8 @@ function Shell() {
         <div className="px-offline" role="alert"><Icon name="triangle-alert" size={18} /><span>اتصال به سرور Backend برقرار نشد. مطمئن شو Backend روی پورت ۸۰۰۰ اجرا شده است.</span>
           <button type="button" className="px-linkbtn" onClick={checkBackend}>تلاش دوباره</button></div>
       )}
-      <div className={`px-shell ${sidebarOpen ? 'has-sidebar-open' : 'has-sidebar-closed'}`}>
-        <Sidebar />
-        <main className="px-main" id="main"><Router /></main>
-      </div>
-      <footer className="px-footer"><span>ProjectX — رادار فرصت‌های فریلنسری</span><span>پونیشا | کارلنسر | پارس‌کدرز</span></footer>
+      <main className="px-main" id="main"><Router /></main>
+      <Footer />
       <AuthModal />
       <DetailDialog />
       <Toasts />
