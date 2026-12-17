@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon'
 import { useApp } from '../context/AppContext'
-import { href, navigate, useRoute } from '../lib/router'
+import { href, useRoute } from '../lib/router'
+import { runNaturalSearch } from '../lib/naturalSearch'
 import { baseUrl, faNum } from '../lib/format'
 
 export default function Header() {
@@ -9,6 +10,7 @@ export default function Header() {
   const route = useRoute()
   const [q, setQ] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
   const menuRef = useRef(null)
 
   useEffect(() => { setQ(route.path === '/search' ? route.params.q || '' : '') }, [route.path, route.params.q])
@@ -21,7 +23,26 @@ export default function Header() {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
   }, [menuOpen])
 
-  const submit = (e) => { e.preventDefault(); navigate('/search', { q: q.trim() }) }
+  // جست‌وجوی هدر از همان مسیر مشترک جست‌وجوی طبیعی عبور می‌کند؛
+  // متن خام هرگز مستقیماً به q تبدیل نمی‌شود و فیلترهای قبلی حفظ می‌شوند.
+  const submit = async (e) => {
+    e.preventDefault()
+    const text = q.trim()
+    if (!text || busy) return
+    setBusy(true)
+    try {
+      const result = await runNaturalSearch(text, route.params)
+      if (result.ok) {
+        setQ('')
+      } else if (result.notice) {
+        alert(result.notice)
+      }
+    } catch (err) {
+      alert(err.message || 'جست‌وجو انجام نشد.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <header className="px-header">
@@ -38,7 +59,7 @@ export default function Header() {
           <Icon name="search" size={20} className="px-search__icon" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search"
             placeholder="جست‌وجوی فرصت‌ها و مهارت‌ها…" aria-label="جست‌وجو در فرصت‌ها" />
-          <button type="submit" className="px-search__btn" aria-label="جست‌وجو"><Icon name="search" size={18} /><span>جست‌وجو</span></button>
+          <button type="submit" className="px-search__btn" disabled={busy} aria-label="جست‌وجو"><Icon name="search" size={18} /><span>جست‌وجو</span></button>
         </form>
 
         <div className="px-header__actions">

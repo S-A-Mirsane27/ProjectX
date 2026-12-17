@@ -1029,52 +1029,6 @@ def _group_skills(
     return skills_all, skills_any, excluded_unique, bool(exact and exact_spans), ambiguous
 
 
-# ---------------------------------------------------------------------------
-# متن آزاد باقی‌مانده
-# ---------------------------------------------------------------------------
-
-_STOPWORDS = {
-    "پروژه", "پروJECT", "پروJECT ها", "پروJECTهای", "پروJECT هایی", "پروJECTها", "پروJECT ها", "پروJECT های", "پروJECTProject", "کار", "کارها",
-    "فرصت", "فرصت ها", "فرصتهای", "فرصت هایی", "با", "برای", "در", "از", "به",
-    "تا", "و", "یا", "که", "این", "آن", "یک", "یه", "می خواهم", "میخوام",
-    "دنبال", "پیدا", "کن", "کنم", "کنید", "بگرد", "جستجو", "جست وجو", "نمایش",
-    "بده", "ده", "حداقل", "حداکثر", "بیشتر", "کمتر", "بین", "حدود", "تومان",
-    "تومن", "میلیون", "میلیارد", "هزار", "ریال", "پیشنهاد", "پیشنهادها",
-    "روز", "هفته", "ماه", "اخیر", "جدید", "جدیدترین", "امروز", "دیروز",
-    "منبع", "منابع", "دسته", "دسته بندی", "مهارت", "مهارت ها", "فقط", "همین",
-    "هم", "همه", "لطفا", "را", "رو", "است", "هست", "باشد", "باشه", "خواهم",
-    "خوام", "دادن", "سایت", "های", "ها", "ای", "یک", "بودجه", "بودجه ای",
-    "بدون", "به جز", "به غیر از", "غیر از", "غیر", "نه", "without", "except",
-    "خوب", "مناسب", "کافی", "زیاد", "کم", "بالا", "پایین", "ارزان", "گران",
-    "مقرون", "صرفه", "محدودیت", "قیمت", "سلام", "درود", "hello", "hi",
-    "موبایل", "اپلیکیشن", "اپلیکشن", "وب",
-    "همچنین", "همراه", "به همراه", "بعلاوه", "علاوه", "also", "plus", "اینکه",
-    # افعال کمکی و نشانه‌های نفی که نباید به عبارت جست‌وجوی متنی تبدیل شوند.
-    "می", "نمی", "خوام", "خواهم", "خوای", "خواد", "خواهد", "خواهیم", "خواهند",
-    "میخوام", "میخواهم", "میخواد", "میخواهد", "نمیخوام", "نمیخواهم", "نمیخواد", "نمیخواهد",
-    "می‌خوام", "می خوام", "می‌خواهم", "می خواهم", "می‌خواه", "می خواه", "می‌خواد", "می خواد", "می‌خواهد", "می خواهد",
-    "نمی‌خوام", "نمی خوام", "نمی‌خواهم", "نمی خواهم", "نمی‌خواه", "نمی خواه", "نمی‌خواد", "نمی خواد", "نمی‌خواهد", "نمی خواهد",
-    "بخوام", "بخواهم", "بخوای", "بخواد", "بخواهد", "بخواهیم", "بخواهند",
-    "نخوام", "نخواهم", "نخوای", "نخواد", "نخواهد",
-    "نداشته", "ندارد", "ندارم", "نداره", "نداری", "ندارند", "نداریم",
-    "نباشه", "نباشد", "نباشند", "نیست", "نیستند",
-    "باشن", "باشین", "باشید", "باشیم", "باشند", "بشه", "بشن", "بشود", "بشوند", "اش", "ام", "ات", "مون", "تون", "شون",
-    "نیاز", "نیازی", "لازم", "احتیاج", "احتیاجی", "ممنوع", "ممنوعه", "عدم",
-    "دارم", "داره", "دارد", "دارند", "داریم", "داشته", "داشتن",
-    "انجام", "بدم", "بده", "بدید", "بدیم", "کنه", "کنیم", "کنند", "کند", "کنی", "کردن", "کرد",
-    # کلمات محاوره‌ای و آوایی که نباید به فیلتر تبدیل شوند
-    "چیزی", "هر", "بض", "لطفاً", "لطفا", "ممنون", "خواهش", "لطف", "ممنونم",
-    "درخواست", "خواست", "خواستن", "درخواستی", "خواستم", "خواستی", "خواسته", "خواستیم", "خواستند",
-    "حال", "محتمل", "احتمال", "قابل", "مهم", "کوچک", "بزرگ", "جدید", "قدیمی", "آسان", "سخت", "سریع", "کند", "زیاد", "کمی", "زیادی",
-    "برام", "برایم", "برات", "برایت", "براتون", "برایتون", "بهم", "به من", "با من", "با تو",
-    "پروject", "پروژه‌ای", "پروژه ای", "حوزه", "گردم", "درآمدش", "درآمد", "تو",
-    "من", "ما", "شما", "اون", "ایشون", "خودم", "خودت", "خودش",
-}
-_STOPWORD_RE = re.compile(
-    r"(?<![\w])(?:" + "|".join(re.escape(word) for word in sorted(_STOPWORDS, key=len, reverse=True)) + r")(?![\w])"
-)
-
-
 def _scrub(text: str, spans: Iterable[tuple[int, int]]) -> str:
     """بازه‌ها را با فاصله جایگزین می‌کند تا طول متن و اندیس‌ها حفظ شود."""
     chars = list(text)
@@ -1093,17 +1047,6 @@ def _merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
         else:
             merged.append((start, end))
     return merged
-
-
-def _search_remainder(text: str, spans: Iterable[tuple[int, int]]) -> str:
-    remainder = _scrub(text, spans)
-    remainder = _STOPWORD_RE.sub(" ", remainder)
-    remainder = re.sub(r"[,;:.!?()\[\]{}\"'`«»]", " ", remainder)
-    remainder = re.sub(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])", " ", remainder)
-    remainder = re.sub(r"\s+", " ", remainder).strip(" -")
-    if len(remainder) < 2:
-        return ""
-    return remainder
 
 
 # ---------------------------------------------------------------------------
@@ -1161,8 +1104,6 @@ def _confidence(filters: dict[str, Any], needs_clarification: bool) -> float:
         score += 0.1
     if filters.get("source") and filters["source"] != "all":
         score += 0.05
-    if filters.get("search"):
-        score += 0.05
     if needs_clarification:
         score = min(score, 0.35)
     return round(min(score, 0.98), 2)
@@ -1208,7 +1149,7 @@ def _parse_local(query: str) -> dict[str, Any]:
     skills_all, skills_any, skills_excluded, exact_from_group, group_issue = _group_skills(
         normalized, skill_mentions
     )
-    exact_skills, exact_spans = _extract_exact_skills(normalized)
+    exact_skills, _ = _extract_exact_skills(normalized)
     exact_skills = bool(exact_skills or exact_from_group)
 
     excluded_spans = [
@@ -1240,32 +1181,13 @@ def _parse_local(query: str) -> dict[str, Any]:
     if group_issue:
         questions.append(group_issue)
 
-    all_spans = _merge_spans([
-        *base_spans,
-        *budget_spans,
-        *time_spans,
-        *proposal_spans,
-        *source_spans,
-        *sort_spans,
-        *exact_spans,
-    ])
-    remainder = _search_remainder(normalized, all_spans)
-
+    # جست‌وجوی طبیعی فقط فیلترهای معتبر استخراج می‌کند؛ باقی‌مانده‌ی متن
+    # هرگز به search/q تبدیل نمی‌شود تا چیپ یا فیلتر بی‌ربط ساخته نشود.
     if not any([skills_all, skills_any, skills_excluded, category_slugs,
                 budget_min is not None, budget_max is not None, age_days is not None,
-                max_proposals is not None, source != "all", sort, remainder]):
+                max_proposals is not None, source != "all", sort]) and not questions:
         questions.append(
             "فیلتر مشخصی پیدا نشد. مثلاً بنویس «پروژه ری‌اکت با بودجه بین ۵ تا ۱۰ میلیون تومان، حداکثر ۱۰ پیشنهاد»."
-        )
-
-    has_structured = any([
-        skills_all, skills_any, skills_excluded, category_slugs,
-        budget_min is not None, budget_max is not None, age_days is not None,
-        max_proposals is not None, source != "all", sort,
-    ])
-    if not has_structured and not remainder and not questions:
-        questions.append(
-            "درخواست مبهم است. مهارت، دسته، بودجه یا بازه‌ی زمانی را روشن‌تر بنویس."
         )
 
     if skills_all or skills_any:
@@ -1283,7 +1205,7 @@ def _parse_local(query: str) -> dict[str, Any]:
         notes.append("فقط فرصت‌هایی با تعداد پیشنهاد مشخص و در محدوده‌ی خواسته‌شده می‌آیند.")
 
     filters = {
-        "search": remainder,
+        "search": "",
         "source": source,
         "categories": category_slugs,
         "skills_all": skills_all,

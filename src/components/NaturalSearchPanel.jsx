@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon'
-import { apiJson, jsonBody } from '../lib/api'
-import { navigate } from '../lib/router'
 import { faNum } from '../lib/format'
 import { getRecognitionCtor, useSpeechInput } from '../lib/useSpeech'
+import { runNaturalSearch } from '../lib/naturalSearch'
 
 // پس از پایان گفتار، متن چند لحظه برای ویرایش یا لغو باقی می‌ماند و بعد خودکار اجرا می‌شود.
 const VOICE_AUTO_RUN_MS = 2200
@@ -15,70 +14,6 @@ const EXAMPLES = [
   'پایتون یا جنگو، بدون فلاتر',
   'طراحی گرافیک با حداکثر ۵ پیشنهاد',
 ]
-
-// فیلترهای برگشتی سرور را به شکل پارامترهای مسیر/API تبدیل می‌کند.
-function draftFrom(filters = {}) {
-  return {
-    q: filters.search || '',
-    source: filters.source && filters.source !== 'all' ? filters.source : '',
-    categories: [...(filters.categories || [])],
-    skills_all: [...(filters.skills_all || [])],
-    skills_any: [...(filters.skills_any || [])],
-    skills_excluded: [...(filters.skills_excluded || [])],
-    exact_skills: !!filters.exact_skills,
-    budget_min: filters.budget_min ?? '',
-    budget_max: filters.budget_max ?? '',
-    max_age_days: filters.max_age_days ?? '',
-    max_proposals: filters.max_proposals ?? '',
-    sort: filters.sort || '',
-  }
-}
-
-function paramsFrom(draft) {
-  const out = {}
-  if (draft.q) out.q = draft.q
-  if (draft.source) out.source = draft.source
-  if (draft.categories.length) out.category = draft.categories.join(',')
-  if (draft.skills_all.length) out.skills_all = draft.skills_all.join(',')
-  if (draft.skills_any.length) out.skills_any = draft.skills_any.join(',')
-  if (draft.skills_excluded.length) out.skills_excluded = draft.skills_excluded.join(',')
-  if (draft.exact_skills) out.exact_skills = '1'
-  if (draft.budget_min !== '') out.budget_min = draft.budget_min
-  if (draft.budget_max !== '') out.budget_max = draft.budget_max
-  if (draft.max_age_days !== '') out.max_age_days = draft.max_age_days
-  if (draft.max_proposals !== '') out.max_proposals = draft.max_proposals
-  if (draft.sort) out.sort = draft.sort
-  return out
-}
-
-// کلیدهایی که آخرین جست‌وجوی طبیعی در URL نوشته است. جست‌وجوی جدید فقط
-// همین‌ها را پاک می‌کند تا فیلترهای دستی نامرتبط (منبع، تناسب، اولویت و ...)
-// حفظ شوند و فیلترهای کهنه‌ی جست‌وجوی قبلی باقی نمانند.
-const NL_KEYS_PARAM = 'nlk'
-
-function buildNextParams(params, draft, appliedParams) {
-  const parsed = appliedParams || paramsFrom(draft)
-  const next = { ...params }
-  const previous = String(params[NL_KEYS_PARAM] || '').split(',').filter(Boolean)
-  previous.forEach((key) => { if (!(key in parsed)) delete next[key] })
-  Object.assign(next, parsed)
-
-  // فیلتر طبیعی در هر بُعد بر فیلتر دستی هم‌نام اولویت دارد.
-  if (parsed.budget_min != null || parsed.budget_max != null) {
-    next.budget = ''
-    if (parsed.budget_min == null) delete next.budget_min
-    if (parsed.budget_max == null) delete next.budget_max
-  }
-  if (parsed.max_age_days != null) next.age = ''
-  if (parsed.max_proposals != null) next.props = ''
-  if (parsed.category) next.title = ''
-
-  delete next.nl
-  const owned = Object.keys(parsed)
-  if (owned.length) next[NL_KEYS_PARAM] = owned.join(',')
-  else delete next[NL_KEYS_PARAM]
-  return next
-}
 
 export default function NaturalSearchPanel({ total = 0, loading = false, params = {} }) {
   const [text, setText] = useState('')
@@ -142,27 +77,18 @@ export default function NaturalSearchPanel({ total = 0, loading = false, params 
     setNotice('')
     setApplied(false)
     try {
-      const data = await apiJson('/api/search/parse', jsonBody('POST', { query }), 'جست‌وجو انجام نشد.')
+      const result = await runNaturalSearch(query, params)
       if (id !== requestId.current) return
-      const draft = draftFrom(data.filters || {})
-      const rawApplied = data.api_params && Object.keys(data.api_params).length
-        ? data.api_params
-        : paramsFrom(draft)
-      // مسیر نتایج عبارت متنی را با پارامتر q می‌شناسد؛ search فقط نام API است.
-      const applied = { ...rawApplied }
-      if ('search' in applied && !('q' in applied)) {
-        applied.q = applied.search
-        delete applied.search
-      }
-      if (!Object.keys(applied).length) {
-        // بدون فیلتر یا عبارت قابل جست‌وجو، به‌جای نمایش تصادفی همه‌ی فرصت‌ها
+      if (!result.ok) {
+        // بدون فیلتر قابل جست‌وجو، به‌جای نمایش تصادفی همه‌ی فرصت‌ها
         // فقط پیام روشن‌کننده نشان می‌دهیم.
-        setNotice(data.clarification_question || 'فیلتر یا عبارت قابل جست‌وجویی پیدا نشد؛ عبارت را روشن‌تر بنویس.')
+        setNotice(result.notice || 'فیلتر قابل جست‌وجویی پیدا نشد؛ عبارت را روشن‌تر بنویس.')
         return
       }
-      navigate('/search', buildNextParams(params, draft, applied))
       setApplied(true)
-      if (data.needs_clarification && data.clarification_question) setNotice(data.clarification_question)
+      if (result.data.needs_clarification && result.data.clarification_question) {
+        setNotice(result.data.clarification_question)
+      }
     } catch (err) {
       if (id === requestId.current) setError(err.message || 'جست‌وجو انجام نشد.')
     } finally {
