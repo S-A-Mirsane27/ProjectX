@@ -577,3 +577,140 @@
   .px-hrow__cell { flex-basis: 220px; }
   .px-hrow__cell--cat { flex-basis: 96px; }
 }
+
+/* ============ فوتر جدید — آکاردئونی ============ */
+.px-footer__section { display: grid; gap: 12px; align-content: start; }
+.px-footer__section-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; border: 0; background: none; cursor: default; }
+.px-footer__section-toggle h3 { font-size: 14px; font-weight: 700; color: var(--c-text); }
+.px-footer__section-chevron { display: none; color: var(--c-text-2); transition: transform .2s; }
+.px-footer__section.is-open .px-footer__section-chevron { transform: rotate(180deg); }
+.px-footer__section-content { display: grid; gap: 10px; }
+.px-footer__disclaimer { display: flex; gap: 8px; align-items: flex-start; padding: 12px; background: var(--c-warn-soft); border-radius: 10px; font-size: 12px; line-height: 1.8; color: var(--c-text-2); }
+.px-footer__disclaimer .px-icon { flex: none; margin-top: 3px; color: #8A6400; }
+:root[data-theme='dark'] .px-footer__disclaimer .px-icon { color: #F2B72A; }
+
+/* لیست ارتباطات فوتر */
+.px-footer__contact-list { display: grid; gap: 10px; }
+.px-footer__contact-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--c-surface-2); border-radius: 10px; transition: background .15s; text-decoration: none; }
+.px-footer__contact-item:hover { background: var(--c-soft); }
+.px-footer__contact-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: var(--c-card); color: var(--c-primary); flex: none; }
+.px-footer__contact-info { display: grid; gap: 2px; min-width: 0; }
+.px-footer__contact-info strong { font-size: 12px; color: var(--c-text-2); font-weight: 600; }
+.px-footer__contact-info span { font-size: 13px; color: var(--c-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+
+/* پایین فوتر */
+.px-footer__bottom-left, .px-footer__bottom-right { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.px-footer__version { opacity: .7; font-size: 12px; }
+
+/* ============ FAQ — آکاردئون ============ */
+.px-faq { display: grid; gap: 24px; }
+.px-accordion { display: grid; gap: 10px; }
+.px-accordion__item { background: var(--c-card); border: 1px solid var(--c-line); border-radius: var(--radius-md); overflow: hidden; transition: border-color .15s; }
+.px-accordion__item.is-open { border-color: var(--c-action); }
+.px-accordion__trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 16px 20px; border: 0; background: none; text-align: start; cursor: pointer; transition: background .15s; }
+.px-accordion__trigger:hover { background: var(--c-surface-2); }
+.px-accordion__question { font-size: 15px; font-weight: 700; color: var(--c-text); line-height: 1.7; }
+.px-accordion__icon { flex: none; color: var(--c-text-2); transition: transform .2s; }
+.px-accordion__item.is-open .px-accordion__icon { transform: rotate(180deg); color: var(--c-action); }
+.px-accordion__content { padding: 0 20px 18px; }
+.px-accordion__content p { font-size: 14px; line-height: 2; color: var(--c-text-2); }
+.px-faq__contact { text-align: center; padding: 32px; background: var(--c-card); border: 1px dashed var(--c-action); border-radius: var(--radius-lg); }
+.px-faq__contact h2 { font-size: 20px; font-weight: 800; margin-bottom: 8px; }
+.px-faq__contact p { color: var(--c-text-2); font-size: 14px; margin-bottom: 20px; }
+.px-faq__contact-links { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+/* ============ صفحه گزارش ============ */
+.px-report { display: grid; grid-template-columns: 1fr 320px; gap: 20px; align-items: start; }
+.px-report__types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.px-report__type { display: grid; gap: 6px; place-items: center; padding: 14px 8px; border: 1.5px solid var(--c-line); border-radius: 12px; background: var(--c-card); color: var(--c-text-2); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.px-report__type:hover { border-color: var(--c-action); color: var(--c-primary); }
+.px-report__type.is-active { border-color: var(--c-action); background: var(--c-soft); color: var(--c-primary); }
+.px-field__textarea { width: 100%; padding: 12px 14px; background: var(--c-card); border: 1.5px solid var(--c-line); border-radius: 12px; outline: none; font-weight: 400; resize: vertical; min-height: 120px; transition: border-color .15s, box-shadow .15s; }
+.px-field__textarea:focus { border-color: var(--c-action); box-shadow: 0 0 0 4px var(--c-soft); }
+.px-field__select { width: 100%; height: 46px; padding: 0 14px; background: var(--c-card); border: 1.5px solid var(--c-line); border-radius: 12px; outline: none; font-weight: 400; cursor: pointer; transition: border-color .15s; }
+.px-field__select:focus { border-color: var(--c-action); }
+.px-field__input-ltr { direction: ltr; text-align: left; }
+.px-report__email-hint { margin-top: 8px; font-size: 13px; }
+.px-report__email-hint a { color: var(--c-link); font-weight: 600; }
+.px-report__info { display: grid; gap: 16px; }
+.px-report__info h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; }
+.px-report__info-list { display: grid; gap: 10px; }
+.px-report__info-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; color: var(--c-text-2); line-height: 1.8; }
+.px-report__info-list .px-icon { color: var(--c-action); flex: none; margin-top: 4px; }
+.px-report__contact { padding-top: 16px; border-top: 1px solid var(--c-line); }
+.px-report__contact h3 { font-size: 14px; font-weight: 700; margin-bottom: 12px; }
+
+/* ============ صفحه تماس ============ */
+.px-contact { display: grid; gap: 24px; }
+.px-contact__cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.px-contact__card { display: grid; gap: 10px; justify-items: center; text-align: center; padding: 28px 20px; background: var(--c-card); border: 1px solid var(--c-line); border-radius: var(--radius-md); transition: border-color .15s, box-shadow .15s, transform .15s; text-decoration: none; }
+.px-contact__card:hover { border-color: var(--c-action); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+.px-contact__card-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; background: var(--c-soft); color: var(--c-primary); }
+.px-contact__card h2 { font-size: 18px; font-weight: 700; color: var(--c-text); }
+.px-contact__card p { font-size: 13px; color: var(--c-text-2); }
+.px-contact__card-value { font-size: 14px; font-weight: 600; color: var(--c-primary); word-break: break-all; }
+.px-contact__info { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.px-contact__info .px-panel h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; }
+.px-contact__info .px-panel h2 .px-icon { color: var(--c-action); }
+.px-contact__info .px-panel p { font-size: 13.5px; line-height: 1.9; color: var(--c-text-2); }
+.px-contact__security { max-width: 800px; }
+
+/* ============ صفحه راهنما ============ */
+.px-help { display: grid; gap: 20px; }
+.px-help__section { display: grid; gap: 16px; }
+.px-help__section-head { display: flex; align-items: center; gap: 12px; }
+.px-help__section-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--c-soft); color: var(--c-primary); flex: none; }
+.px-help__section-head h2 { font-size: 18px; font-weight: 700; }
+.px-help__steps { display: grid; gap: 12px; counter-reset: step; }
+.px-help__steps li { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; line-height: 1.9; color: var(--c-text-2); }
+.px-help__step-number { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-soft); color: var(--c-primary); font-size: 13px; font-weight: 700; flex: none; }
+.px-help__links { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.px-help__link { display: flex; align-items: center; gap: 12px; padding: 18px 20px; background: var(--c-card); border: 1px solid var(--c-line); border-radius: var(--radius-md); transition: border-color .15s, box-shadow .15s; text-decoration: none; }
+.px-help__link:hover { border-color: var(--c-action); box-shadow: var(--shadow-md); }
+.px-help__link > .px-icon:first-child { color: var(--c-action); flex: none; }
+.px-help__link > div { flex: 1; display: grid; gap: 2px; }
+.px-help__link strong { font-size: 14px; color: var(--c-text); }
+.px-help__link span { font-size: 12.5px; color: var(--c-text-2); }
+.px-help__link > .px-icon:last-child { color: var(--c-text-2); flex: none; }
+
+/* ============ صفحات حقوقی ============ */
+.px-legal { display: grid; }
+.px-legal__content { display: grid; gap: 28px; max-width: 800px; }
+.px-legal__content section { display: grid; gap: 10px; }
+.px-legal__content h2 { font-size: 18px; font-weight: 700; color: var(--c-text); padding-bottom: 8px; border-bottom: 1px solid var(--c-line); }
+.px-legal__content p { font-size: 14px; line-height: 2; color: var(--c-text-2); }
+.px-legal__content ul { display: grid; gap: 6px; padding-inline-start: 20px; }
+.px-legal__content li { font-size: 14px; line-height: 1.9; color: var(--c-text-2); list-style: disc; }
+.px-legal__content a { color: var(--c-link); font-weight: 600; }
+.px-legal__content a:hover { text-decoration: underline; }
+.px-cookies__table { overflow-x: auto; margin-top: 8px; }
+
+/* ============ واکنش‌گرا — صفحات جدید ============ */
+@media (max-width: 1024px) {
+  .px-report { grid-template-columns: 1fr; }
+  .px-contact__info { grid-template-columns: 1fr; }
+  .px-help__links { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .px-footer__section-toggle { cursor: pointer; }
+  .px-footer__section-chevron { display: block; }
+  .px-footer__section-content { display: none; }
+  .px-footer__section.is-open .px-footer__section-content { display: grid; }
+  .px-footer__section-toggle h3 { font-size: 13.5px; }
+
+  .px-contact__cards { grid-template-columns: 1fr; }
+  .px-contact__info { grid-template-columns: 1fr; }
+  .px-report__types { grid-template-columns: repeat(2, 1fr); }
+  .px-accordion__trigger { padding: 14px 16px; }
+  .px-accordion__question { font-size: 14px; }
+  .px-accordion__content { padding: 0 16px 16px; }
+  .px-faq__contact { padding: 24px 16px; }
+  .px-help__section-head h2 { font-size: 16px; }
+  .px-legal__content h2 { font-size: 16px; }
+}
+
+@media (max-width: 420px) {
+  .px-report__types { grid-template-columns: 1fr 1fr; }
+  .px-contact__card { padding: 20px 16px; }
+}

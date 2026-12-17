@@ -15,6 +15,14 @@ import SourcesPage from './pages/SourcesPage'
 import ProfilePage from './pages/ProfilePage'
 import SettingsPage from './pages/SettingsPage'
 import AdminPage from './pages/AdminPage'
+import FaqPage from './pages/FaqPage'
+import HelpPage from './pages/HelpPage'
+import ReportPage from './pages/ReportPage'
+import ContactPage from './pages/ContactPage'
+import TermsPage from './pages/TermsPage'
+import PrivacyPage from './pages/PrivacyPage'
+import CookiesPage from './pages/CookiesPage'
+import ContentRightsPage from './pages/ContentRightsPage'
 import { useRoute } from './lib/router'
 
 function Router() {
@@ -29,6 +37,14 @@ function Router() {
     case '/profile': return <ProfilePage />
     case '/settings': return <SettingsPage />
     case '/admin': return <AdminPage />
+    case '/faq': return <FaqPage />
+    case '/help': return <HelpPage />
+    case '/report': return <ReportPage />
+    case '/contact': return <ContactPage />
+    case '/terms': return <TermsPage />
+    case '/privacy': return <PrivacyPage />
+    case '/cookies': return <CookiesPage />
+    case '/content-rights': return <ContentRightsPage />
     default: return (
       <div className="px-empty px-empty--page"><Icon name="search" size={40} /><h2>صفحه پیدا نشد</h2><p>آدرس واردشده وجود ندارد.</p><a className="px-btn px-btn--primary" href="#/">بازگشت به خانه</a></div>
     )

@@ -1,8 +1,31 @@
+import { useState } from 'react'
 import Icon from './Icon'
 import { SITE_CONFIG, CURRENT_YEAR } from '../lib/siteConfig'
 
+// بخش فوتر با قابلیت آکاردئونی در موبایل
+function FooterSection({ title, children, defaultOpen = true }) {
+  const [open, setOpen] = useState(defaultOpen)
+
+  return (
+    <div className={`px-footer__section ${open ? 'is-open' : ''}`}>
+      <button
+        type="button"
+        className="px-footer__section-toggle"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
+        <h3>{title}</h3>
+        <Icon name="chevron-down" size={16} className="px-footer__section-chevron" />
+      </button>
+      <div className="px-footer__section-content">
+        {children}
+      </div>
+    </div>
+  )
+}
+
 export default function Footer() {
-  const { name, tagline, contactEmail, supportId, quickLinks, legalLinks } = SITE_CONFIG
+  const { name, tagline, description, contact, quickLinks, helpLinks, legalLinks, version } = SITE_CONFIG
 
   return (
     <footer className="px-footer">
@@ -13,79 +36,98 @@ export default function Footer() {
             <strong>{name}</strong>
             <span>{tagline}</span>
           </div>
-          <p>
-            {name} پلتفرمی برای پیدا کردن بهترین پروژه‌های فریلنسری از منابع مختلف است.
-            با استفاده از جست‌وجوی هوشمند و فیلترهای دقیق، فرصت‌های مناسب مهارت‌هایت را سریع‌تر پیدا کن.
-          </p>
+          <p>{description}</p>
+          <div className="px-footer__disclaimer">
+            <Icon name="info" size={14} />
+            <p>
+              فرصت‌ها از منابع بیرونی جمع‌آوری می‌شوند. اطلاعات ممکن است در منبع اصلی تغییر کرده یا منقضی شده باشند.
+              برای بررسی جزئیات نهایی به منبع اصلی مراجعه کنید. {name} کارفرما یا منتشرکننده اصلی پروژه‌ها نیست.
+            </p>
+          </div>
         </div>
 
         {/* دسترسی سریع */}
-        <div className="px-footer__col">
-          <h3>دسترسی سریع</h3>
+        <FooterSection title="دسترسی سریع">
           <ul className="px-footer__links">
             {quickLinks.map((link) => (
-              <li key={link.href}><a href={link.href}>{link.label}</a></li>
+              <li key={link.href}>
+                <a href={link.href}>{link.label}</a>
+              </li>
             ))}
           </ul>
-        </div>
+        </FooterSection>
 
-        {/* تماس با ما */}
-        <div className="px-footer__col">
-          <h3>تماس با ما</h3>
+        {/* راهنما و پشتیبانی */}
+        <FooterSection title="راهنما و پشتیبانی">
           <ul className="px-footer__links">
-            <li>
-              <a href={`mailto:${contactEmail}`} className="px-footer__contact">
-                <Icon name="mail" size={16} />
-                <span dir="ltr">{contactEmail}</span>
-              </a>
-            </li>
+            {helpLinks.map((link) => (
+              <li key={link.href}>
+                <a href={link.href}>{link.label}</a>
+              </li>
+            ))}
           </ul>
-        </div>
+        </FooterSection>
 
-        {/* پشتیبانی */}
-        <div className="px-footer__col">
-          <h3>پشتیبانی</h3>
+        {/* قوانین و حریم خصوصی */}
+        <FooterSection title="قوانین و حریم خصوصی">
           <ul className="px-footer__links">
+            {legalLinks.map((link) => (
+              <li key={link.href}>
+                <a href={link.href}>{link.label}</a>
+              </li>
+            ))}
+          </ul>
+        </FooterSection>
+
+        {/* ارتباط با ما */}
+        <FooterSection title="ارتباط با ما">
+          <ul className="px-footer__contact-list">
             <li>
-              <a href={`mailto:${contactEmail}`} className="px-footer__contact">
-                <Icon name="headset" size={16} />
-                <span>ارتباط با پشتیبانی</span>
-              </a>
-            </li>
-            {supportId && (
-              <li>
-                <span className="px-footer__support-id">
-                  <Icon name="key-round" size={16} />
-                  <span>شناسه پشتیبانی: <code dir="ltr">{supportId}</code></span>
+              <a href={`mailto:${contact.email}`} className="px-footer__contact-item">
+                <span className="px-footer__contact-icon">
+                  <Icon name="mail" size={18} />
                 </span>
-              </li>
-            )}
-            {!supportId && (
-              <li className="px-footer__muted">
-                <Icon name="info" size={14} />
-                <span>شناسه پشتیبانی به‌زودی اضافه می‌شود.</span>
-              </li>
-            )}
+                <span className="px-footer__contact-info">
+                  <strong>ایمیل</strong>
+                  <span dir="ltr">{contact.email}</span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a href={contact.telegram.url} target="_blank" rel="noopener noreferrer" className="px-footer__contact-item">
+                <span className="px-footer__contact-icon">
+                  <Icon name="send" size={18} />
+                </span>
+                <span className="px-footer__contact-info">
+                  <strong>تلگرام</strong>
+                  <span dir="ltr">@{contact.telegram.username}</span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a href={contact.bale.url} target="_blank" rel="noopener noreferrer" className="px-footer__contact-item">
+                <span className="px-footer__contact-icon">
+                  <Icon name="message-circle" size={18} />
+                </span>
+                <span className="px-footer__contact-info">
+                  <strong>بله</strong>
+                  <span dir="ltr">@{contact.bale.username}</span>
+                </span>
+              </a>
+            </li>
           </ul>
-        </div>
-
-        {/* قوانین و حریم خصوصی — فقط صفحات موجود */}
-        {legalLinks.length > 0 && (
-          <div className="px-footer__col">
-            <h3>قوانین و حریم خصوصی</h3>
-            <ul className="px-footer__links">
-              {legalLinks.map((link) => (
-                <li key={link.href}><a href={link.href}>{link.label}</a></li>
-              ))}
-            </ul>
-          </div>
-        )}
+        </FooterSection>
       </div>
 
       {/* پایین فوتر */}
       <div className="px-footer__bottom">
-        <span>© {CURRENT_YEAR} {name} — تمام حقوق محفوظ است.</span>
-        <span className="px-footer__dev">طراحی و توسعه {name}</span>
+        <div className="px-footer__bottom-left">
+          <span>© {CURRENT_YEAR} {name} — تمام حقوق محفوظ است.</span>
+        </div>
+        <div className="px-footer__bottom-right">
+          <span className="px-footer__dev">طراحی و توسعه {name}</span>
+          <span className="px-footer__version">نسخه {version}</span>
+        </div>
       </div>
     </footer>
   )
