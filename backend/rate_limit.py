@@ -119,6 +119,8 @@ register_limiter = SlidingWindowLimiter("register", REGISTER_ATTEMPTS, REGISTER_
 google_limiter = SlidingWindowLimiter("google", GOOGLE_ATTEMPTS, GOOGLE_WINDOW)
 password_limiter = SlidingWindowLimiter("password", PASSWORD_ATTEMPTS, PASSWORD_WINDOW)
 password_src_limiter = SlidingWindowLimiter("password_src", PASSWORD_SRC_ATTEMPTS, PASSWORD_SRC_WINDOW)
+avatar_upload_limiter = SlidingWindowLimiter("avatar_upload", 10, 60 * 60)  # ۱۰ بار در ساعت
+avatar_delete_limiter = SlidingWindowLimiter("avatar_delete", 20, 60 * 60)  # ۲۰ بار در ساعت
 
 
 def client_ip(request):
