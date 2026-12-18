@@ -585,6 +585,28 @@ ALLOWED_AVATAR_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp":
 MAX_AVATAR_SIZE = 5 * 1024 * 1024  # 5MB
 # اتصال به StaticFiles برای ارائه فایل‌های آواتار با Content-Type صحیح
 # (StaticFiles به‌صورت خودکار Content-Type را از پسوند فایل استخراج می‌کند)
+# حداکثر ابعاد تصویر برای جلوگیری از Decompression Bomb
+MAX_AVATAR_DIMENSION = 2000
+MIN_AVATAR_DIMENSION = 10
+# Pillow Decompression Bomb Protection
+Image.MAX_IMAGE_PIXELS = MAX_AVATAR_DIMENSION * MAX_AVATAR_DIMENSION * 2  # اجازه کمی بیشتر برای ابعاد نامعتبر
+async def _read_file_bounded(file: UploadFile, max_size: int) -> bytes:
+    """خواندن فایل در چانک‌های محدود — فوراً وقتی حجم بیش از حد شد، متوقف می‌شود."""
+    chunks = []
+    total = 0
+    try:
+        while True:
+            chunk = await file.read(64 * 1024)  # 64KB در هر چانک
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_size:
+                # فوراً متوقف شو — حجم بیش از حد
+                raise HTTPException(400, "حجم تصویر بیش از ۵ مگابایت است.")
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
 @app.post("/api/users/me/avatar")
 async def upload_avatar(file: UploadFile = File(...), user=Depends(auth_user), request: Request = None):
     # Rate Limiting برای جلوگیری از سوءاستفاده
@@ -594,23 +616,22 @@ async def upload_avatar(file: UploadFile = File(...), user=Depends(auth_user), r
         if wait:
             raise rate_limit.limit_error(wait)
         rate_limit.avatar_upload_limiter.hit(key)
-    # خواندن محتوای فایل
-    content = await file.read()
-    # اعتبارسنجی حجم
-    if len(content) > MAX_AVATAR_SIZE:
-        raise HTTPException(400, "حجم تصویر بیش از ۵ مگابایت است.")
+    # خواندن محتوای فایل با محدودیت حجم (Task 1)
+    content = await _read_file_bounded(file, MAX_AVATAR_SIZE)
     # اعتبارسنجی محتوای تصویر با Pillow (بدون اعتماد به Content-Type)
     try:
         img = Image.open(io.BytesIO(content))
-        img.verify()  # بررسی اعتبار فایل (این متد ممکن است تصویر را در حالت نامعتبر قرار دهد)
+        img.verify()  # بررسی اعتبار فایل
         img = Image.open(io.BytesIO(content))  # باز abertura مجدد بعد از verify
         fmt = img.format
         if fmt not in ("JPEG", "PNG", "WebP"):
             raise HTTPException(400, "فرمت تصویر مجاز نیست. فقط JPEG، PNG و WebP.")
-        # بررسی ابعاد معقول (جلوگیری از مصرف بیش‌ازحد حافظه)
+        # بررسی ابعاد معقول (جلوگیری از Decompression Bomb)
         width, height = img.size
-        if width < 10 or height < 10 or width > 2000 or height > 2000:
-            raise HTTPException(400, "ابعاد تصویر نامعتبر است.")
+        if width < MIN_AVATAR_DIMENSION or height < MIN_AVATAR_DIMENSION:
+            raise HTTPException(400, "ابعاد تصویر بسیار کوچک است.")
+        if width > MAX_AVATAR_DIMENSION or height > MAX_AVATAR_DIMENSION:
+            raise HTTPException(400, "ابعاد تصویر بیش از حد مجاز است.")
         # Re-encode برای حذف متادیتا و محتوای اضافی
         output = io.BytesIO()
         if fmt == "JPEG":
@@ -627,24 +648,41 @@ async def upload_avatar(file: UploadFile = File(...), user=Depends(auth_user), r
         raise
     except Exception:
         raise HTTPException(400, "فایل تصویر نامعتبر یا خراب است.")
-    # حذف تصویر قبلی اگر وجود داشته
+    # Task 2: نوشتن فایل جدید ابتدا، سپس حذف قدیمی
+    # نام فایل جدید تصادفی و امن
+    new_filename = f"{user['id']}_{uuid.uuid4().hex[:12]}{ext}"
+    new_filepath = AVATAR_DIR / new_filename
+    # ذخیره فایل جدید (قبل از حذف قدیمی)
+    new_filepath.write_bytes(content)
+    # به‌روزرسانی دیتابیس
+    avatar_url = f"/avatars/{new_filename}"
     conn = database.get_connection()
-    row = conn.execute("SELECT avatar_url FROM users WHERE id=?", (user["id"],)).fetchone()
-    if row and row["avatar_url"] and row["avatar_url"].startswith("/avatars/"):
-        old_path = AVATAR_DIR / Path(row["avatar_url"]).name
-        if old_path.exists():
-            old_path.unlink()
-    # ذخیره تصویر جدید (فقط فایل‌های تصویری معتبر)
-    filename = f"{user['id']}_{uuid.uuid4().hex[:12]}{ext}"
-    filepath = AVATAR_DIR / filename
-    filepath.write_bytes(content)
-    # به‌روزرسانی avatar_url در دیتابیس
-    avatar_url = f"/avatars/{filename}"
-    conn.execute("UPDATE users SET avatar_url=? WHERE id=?", (avatar_url, user["id"]))
-    conn.commit()
-    row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-    conn.close()
-    return user_public(row)
+    try:
+        # دریافت avatar_url قدیمی
+        old_row = conn.execute("SELECT avatar_url FROM users WHERE id=?", (user["id"],)).fetchone()
+        old_avatar_url = old_row["avatar_url"] if old_row else ""
+        # به‌روزرسانی دیتابیس
+        conn.execute("UPDATE users SET avatar_url=? WHERE id=?", (avatar_url, user["id"]))
+        conn.commit()
+        # فقط پس از موفقیت دیتابیس، فایل قدیمی را حذف کن
+        if old_avatar_url and old_avatar_url.startswith("/avatars/"):
+            old_path = AVATAR_DIR / Path(old_avatar_url).name
+            if old_path.exists() and old_path != new_filepath:
+                try:
+                    old_path.unlink()
+                except OSError:
+                    pass  # نتوانستیم قدیمی را حذف کنیم — فایل جدید معتبر است
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        return user_public(row)
+    except Exception:
+        # در صورت خطا، فایل جدید را حذف کن تا فایل یتیم ایجاد نشود
+        try:
+            new_filepath.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    finally:
+        conn.close()
 @app.delete("/api/users/me/avatar")
 def delete_avatar(user=Depends(auth_user), request: Request = None):
     # Rate Limiting برای جلوگیری از سوءاستفاده

@@ -137,7 +137,7 @@ export default function Header() {
             )}
             {menuOpen && user && (
               <div className="px-menu" role="menu">
-                <div className="px-menu__who"><strong>{user.name}</strong><span dir="ltr">{user.username || user.email}</span></div>
+                <div className="px-menu__who"><strong>{user.name}</strong><span dir="ltr">{user.username || '@' + (user.name?.replace(/\s+/g, '').toLowerCase() || 'user')}</span></div>
                 <a role="menuitem" href="#/profile"><Icon name="user-round" size={18} />پروفایل من</a>
                 <a role="menuitem" href="#/saved"><Icon name="bookmark" size={18} />ذخیره‌ها</a>
                 <a role="menuitem" href="#/settings"><Icon name="settings" size={18} />تنظیمات</a>
