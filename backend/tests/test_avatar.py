@@ -15,6 +15,7 @@
 import asyncio
 import io
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -38,7 +39,11 @@ import main  # noqa: E402
 import rate_limit  # noqa: E402
 from fastapi import HTTPException, UploadFile  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PROFILE_PAGE = REPO_ROOT / "src" / "pages" / "ProfilePage.jsx"
 
 
 def setUpModule():
@@ -77,6 +82,13 @@ def _get_avatar_url(user_id):
         return row["avatar_url"]
     finally:
         conn.close()
+
+
+def _image_bytes(fmt="JPEG", size=(64, 64), color=(10, 120, 60)):
+    """بایت‌های یک تصویر واقعی با فرمت داده‌شده (برای تست‌های آپلود)."""
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, format=fmt)
+    return buffer.getvalue()
 
 
 class CountingUploadFile(UploadFile):
@@ -307,6 +319,16 @@ class UploadAvatarTests(AvatarTestCase):
         self.assertEqual(set(os.listdir(self.avatar_dir)), before)
         self.assertEqual(_get_avatar_url(self.uid), old_url)
 
+    def test_gif_format_rejected(self):
+        # GIF در فرانت‌اند هم حذف شده و بک‌اند آن را نمی‌پذیرد (قرارداد: JPEG/PNG/WebP)
+        payload = _image_bytes("GIF")
+        before = set(os.listdir(self.avatar_dir))
+        with self.assertRaises(HTTPException) as ctx:
+            self._upload(payload, filename="anim.gif")
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(set(os.listdir(self.avatar_dir)), before)
+        self.assertEqual(_get_avatar_url(self.uid), "")
+
     def test_unreasonably_small_image_rejected(self):
         buffer = io.BytesIO()
         Image.new("RGB", (5, 5), (1, 2, 3)).save(buffer, format="PNG")
@@ -348,6 +370,92 @@ class UploadAvatarTests(AvatarTestCase):
         with self.assertRaises(HTTPException) as ctx:
             self._upload(payload, filename="ok.png")
         self.assertEqual(ctx.exception.status_code, 429)
+
+
+class AvatarHttpContractTests(AvatarTestCase):
+    """قرارداد HTTP: فیلد multipart باید «file» باشد (همان File(...) بک‌اند)."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(main.app)
+        # احراز هویت بدون نشست واقعی؛ فقط برای تست خود endpoint
+        main.app.dependency_overrides[main.auth_user] = lambda: {"id": self.uid}
+        self.addCleanup(main.app.dependency_overrides.clear)
+        # OriginGuard باید رد شود؛ مبدأ مجاز را از همان پیکربندی بک‌اند می‌خوانیم
+        allowed = list(main.security.ALLOWED_ORIGINS or [])
+        self.origin = {"Origin": allowed[0] if allowed else "http://localhost:5173"}
+
+    def test_upload_with_file_field_succeeds(self):
+        payload = _image_bytes("PNG")
+        res = self.client.post(
+            "/api/users/me/avatar",
+            files={"file": ("avatar.png", payload, "image/png")},
+            headers=self.origin,
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        avatar_url = res.json()["avatar_url"]
+        self.assertTrue(avatar_url.startswith("/avatars/"))
+        self.assertTrue((self.avatar_dir / Path(avatar_url).name).is_file())
+        self.assertEqual(_get_avatar_url(self.uid), avatar_url)
+
+    def test_wrong_field_name_avatar_is_rejected(self):
+        # نام فیلد قبلی (avatar) با امضای File(...) نمی‌خواند و 422 می‌دهد؛
+        # این تست قرارداد «file» را قفل می‌کند تا دوباره از هم فاصله نگیرند.
+        payload = _image_bytes("PNG")
+        res = self.client.post(
+            "/api/users/me/avatar",
+            files={"avatar": ("avatar.png", payload, "image/png")},
+            headers=self.origin,
+        )
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(_get_avatar_url(self.uid), "")
+        self.assertEqual(os.listdir(self.avatar_dir), [])
+
+    def test_http_invalid_content_rejected(self):
+        res = self.client.post(
+            "/api/users/me/avatar",
+            files={"file": ("fake.jpg", b"definitely not an image", "image/jpeg")},
+            headers=self.origin,
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(_get_avatar_url(self.uid), "")
+        self.assertEqual(os.listdir(self.avatar_dir), [])
+
+    def test_http_gif_rejected(self):
+        res = self.client.post(
+            "/api/users/me/avatar",
+            files={"file": ("anim.gif", _image_bytes("GIF"), "image/gif")},
+            headers=self.origin,
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(_get_avatar_url(self.uid), "")
+        self.assertEqual(os.listdir(self.avatar_dir), [])
+
+
+class FrontendContractTests(unittest.TestCase):
+    """هماهنگی فرانت‌اند با بک‌اند: نام فیلد آپلود و فرمت‌های مجاز تصویر."""
+
+    def setUp(self):
+        self.assertTrue(PROFILE_PAGE.is_file(), f"missing frontend file: {PROFILE_PAGE}")
+        self.src = PROFILE_PAGE.read_text(encoding="utf-8")
+
+    def test_upload_field_name_matches_backend(self):
+        self.assertIn("formData.append('file'", self.src)
+        self.assertNotIn("formData.append('avatar'", self.src)
+
+    def test_allowed_types_match_backend_config(self):
+        match = re.search(r"const ALLOWED_TYPES = \[([^\]]*)\]", self.src)
+        self.assertIsNotNone(match, "ALLOWED_TYPES not found in ProfilePage.jsx")
+        types = {t.strip().strip("'\"") for t in match.group(1).split(",") if t.strip()}
+        self.assertEqual(types, set(main.ALLOWED_AVATAR_TYPES))
+        self.assertNotIn("image/gif", types)
+        self.assertNotIn("image/gif", main.ALLOWED_AVATAR_TYPES)
+
+    def test_frontend_error_message_does_not_mention_gif(self):
+        # هیچ فرمت GIF در UI پذیرفته یا تبلیغ نمی‌شود
+        self.assertNotIn("image/gif", self.src)
+        # متن خطا باید فقط همان سه فرمت مجاز را اعلام کند
+        self.assertIn("فقط JPEG، PNG و WebP", self.src)
 
 
 if __name__ == "__main__":

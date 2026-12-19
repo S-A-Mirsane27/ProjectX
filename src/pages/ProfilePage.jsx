@@ -5,7 +5,8 @@ import { formatDateTime } from '../lib/format'
 import { apiJson } from '../lib/api'
 
 const MAX_AVATAR_SIZE = 5 * 1024 * 1024 // 5MB
-const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+// با بک‌اند هماهنگ است: فقط JPEG، PNG و WebP (GIF پشتیبانی نمی‌شود)
+const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 export default function ProfilePage() {
   const { user, openAuth, saveProfile, toast, setUser } = useApp()
@@ -49,7 +50,7 @@ export default function ProfilePage() {
 
     // اعتبارسنجی فرمت
     if (!ALLOWED_TYPES.includes(file.type)) {
-      toast('فرمت تصویر مجاز نیست. فقط JPEG، PNG، WebP یا GIF.', 'error')
+      toast('فرمت تصویر مجاز نیست. فقط JPEG، PNG و WebP.', 'error')
       e.target.value = ''
       return
     }
@@ -75,9 +76,9 @@ export default function ProfilePage() {
     if (!avatarFile) return
     setAvatarBusy(true)
     try {
-      // آپلود تصویر به سرور
+      // آپلود تصویر به سرور — نام فیلد باید با بک‌اند (File(...)) یکی باشد
       const formData = new FormData()
-      formData.append('avatar', avatarFile)
+      formData.append('file', avatarFile)
       const res = await apiJson('/api/users/me/avatar', {
         method: 'POST',
         body: formData,
