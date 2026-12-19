@@ -21,9 +21,20 @@ from PIL import Image
 app = FastAPI(title="ProjectX - Freelance Opportunity Radar", version="2.0.0")
 from fastapi.staticfiles import StaticFiles
 # سرو فایل‌های استاتیک (آواتارها)
+# مسیر بر پایه‌ی محل فایل پروژه محاسبه می‌شود (نه current working directory)
+# تا در fresh clone و در هر CWD هم به‌درستی کار کند.
+def ensure_avatar_dir(directory) -> Path:
+    """پوشه آواتار را در صورت نبود می‌سازد و همان مسیر را برمی‌گرداند.
+
+    StaticFiles بدون پوشه موجود بالا نمی‌آید؛ بنابراین این تابع قبل از mount
+    اجرا می‌شود تا راه‌اندازی Backend در clone تازه هم موفق باشد.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
 _static_dir = Path(__file__).resolve().parent.parent / "public"
-if _static_dir.exists():
-    app.mount("/avatars", StaticFiles(directory=_static_dir / "avatars"), name="avatars")
+AVATAR_DIR = ensure_avatar_dir(_static_dir / "avatars")
+app.mount("/avatars", StaticFiles(directory=AVATAR_DIR), name="avatars")
 allowed_origins = [x.strip() for x in os.getenv("PROJECTX_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
 # Register the origin guard before CORS so the CORS middleware stays outermost
 # and still decorates guard rejections with the proper headers.
@@ -577,10 +588,9 @@ def me(user=Depends(auth_user)): return user_public(user)
 def update_profile(p:ProfileUpdateInput,user=Depends(auth_user)):
     conn=database.get_connection(); conn.execute("UPDATE users SET name=?,specialty=?,skills=?,keywords=? WHERE id=?",(p.name.strip(),p.specialty.strip(),p.skills,p.keywords,user["id"])); conn.commit(); row=conn.execute("SELECT * FROM users WHERE id=?",(user["id"],)).fetchone(); conn.close(); return user_public(row)
 # آپلود تصویر پروفایل — ذخیره در public/avatars با نام یکتا
+# (AVATAR_DIR در ابتدای فایل و قبل از mount استاتیک تعریف شده است)
 import uuid
 from fastapi import UploadFile, File
-AVATAR_DIR = Path(__file__).resolve().parent.parent / "public" / "avatars"
-AVATAR_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_AVATAR_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 MAX_AVATAR_SIZE = 5 * 1024 * 1024  # 5MB
 # اتصال به StaticFiles برای ارائه فایل‌های آواتار با Content-Type صحیح
@@ -623,8 +633,9 @@ async def upload_avatar(file: UploadFile = File(...), user=Depends(auth_user), r
         img = Image.open(io.BytesIO(content))
         img.verify()  # بررسی اعتبار فایل
         img = Image.open(io.BytesIO(content))  # باز abertura مجدد بعد از verify
-        fmt = img.format
-        if fmt not in ("JPEG", "PNG", "WebP"):
+        # نام فرمت Pillow برای WebP بزرگ‌نوشته «WEBP» است (نه «WebP»)
+        fmt = (img.format or "").upper()
+        if fmt not in ("JPEG", "PNG", "WEBP"):
             raise HTTPException(400, "فرمت تصویر مجاز نیست. فقط JPEG، PNG و WebP.")
         # بررسی ابعاد معقول (جلوگیری از Decompression Bomb)
         width, height = img.size
@@ -638,12 +649,12 @@ async def upload_avatar(file: UploadFile = File(...), user=Depends(auth_user), r
             img.convert("RGB").save(output, format="JPEG", quality=85, optimize=True)
         elif fmt == "PNG":
             img.save(output, format="PNG", optimize=True)
-        elif fmt == "WebP":
+        elif fmt == "WEBP":
             img.save(output, format="WEBP", quality=85, optimize=True)
         content = output.getvalue()
         if len(content) > MAX_AVATAR_SIZE:
             raise HTTPException(400, "حجم تصویر پس از پردازش بیش از ۵ مگابایت است.")
-        ext = {"JPEG": ".jpg", "PNG": ".png", "WebP": ".webp"}[fmt]
+        ext = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}[fmt]
     except HTTPException:
         raise
     except Exception:
@@ -693,13 +704,32 @@ def delete_avatar(user=Depends(auth_user), request: Request = None):
             raise rate_limit.limit_error(wait)
         rate_limit.avatar_delete_limiter.hit(key)
     conn = database.get_connection()
+    # ۱) اعتبارسنجی مالکیت و مسیر فایل موجود ( فقط مسیرهای داخل AVATAR_DIR )
     row = conn.execute("SELECT avatar_url FROM users WHERE id=?", (user["id"],)).fetchone()
-    if row and row["avatar_url"] and row["avatar_url"].startswith("/avatars/"):
-        filepath = AVATAR_DIR / Path(row["avatar_url"]).name
-        if filepath.exists():
-            filepath.unlink()
-    conn.execute("UPDATE users SET avatar_url='' WHERE id=?", (user["id"],))
-    conn.commit()
+    avatar_url = (row["avatar_url"] if row else "") or ""
+    filepath = None
+    if avatar_url.startswith("/avatars/"):
+        base_name = Path(avatar_url).name  # هر بخش مسیر (../ و غیره) حذف می‌شود
+        if base_name:
+            candidate = (AVATAR_DIR / base_name).resolve()
+            try:
+                candidate.relative_to(AVATAR_DIR.resolve())
+            except ValueError:
+                candidate = None  # خارج از پوشه آواتار — هرگز حذف نمی‌شود
+            filepath = candidate
+    # ۲) ابتدا به‌روزرسانی و کامیت دیتابیس؛ در صورت شکست، فایل و رکورد قبلی دست‌نخورده می‌مانند
+    try:
+        conn.execute("UPDATE users SET avatar_url='' WHERE id=?", (user["id"],))
+        conn.commit()
+    except Exception:
+        conn.close()
+        raise
+    # ۳) فقط پس از کامیت موفق، فایل فیزیکی حذف می‌شود (فایل غایب بی‌خطر است)
+    if filepath is not None:
+        try:
+            filepath.unlink(missing_ok=True)
+        except OSError:
+            pass  # حذف فایل شکست خورده باشد، رکورد دیتابیس قبلاً درست شده است
     row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
     conn.close()
     return user_public(row)
