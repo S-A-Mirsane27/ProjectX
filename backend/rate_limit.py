@@ -45,6 +45,10 @@ PASSWORD_ATTEMPTS = _env_int("PROJECTX_RL_PASSWORD_ATTEMPTS", 5)
 PASSWORD_WINDOW = _env_int("PROJECTX_RL_PASSWORD_WINDOW_SECONDS", 15 * 60)
 PASSWORD_SRC_ATTEMPTS = _env_int("PROJECTX_RL_PASSWORD_SRC_ATTEMPTS", 15)
 PASSWORD_SRC_WINDOW = _env_int("PROJECTX_RL_PASSWORD_SRC_WINDOW_SECONDS", 15 * 60)
+OTP_VERIFY_ATTEMPTS = _env_int("PROJECTX_RL_OTP_VERIFY_ATTEMPTS", 20)
+OTP_VERIFY_WINDOW = _env_int("PROJECTX_RL_OTP_VERIFY_WINDOW_SECONDS", 15 * 60)
+OTP_SEND_ATTEMPTS = _env_int("PROJECTX_RL_OTP_SEND_ATTEMPTS", 10)
+OTP_SEND_WINDOW = _env_int("PROJECTX_RL_OTP_SEND_WINDOW_SECONDS", 60 * 60)
 
 
 class SlidingWindowLimiter:
@@ -121,6 +125,12 @@ password_limiter = SlidingWindowLimiter("password", PASSWORD_ATTEMPTS, PASSWORD_
 password_src_limiter = SlidingWindowLimiter("password_src", PASSWORD_SRC_ATTEMPTS, PASSWORD_SRC_WINDOW)
 avatar_upload_limiter = SlidingWindowLimiter("avatar_upload", 10, 60 * 60)  # ۱۰ بار در ساعت
 avatar_delete_limiter = SlidingWindowLimiter("avatar_delete", 20, 60 * 60)  # ۲۰ بار در ساعت
+# OTP verification (email verify / password-reset confirm) per client IP and
+# OTP/resend requests (register resend / password-reset request) per client IP.
+# Per-account cooldown and hourly send caps live in the database (otp.py), so
+# they survive restarts and are identical for existing/non-existing emails.
+otp_verify_limiter = SlidingWindowLimiter("otp_verify", OTP_VERIFY_ATTEMPTS, OTP_VERIFY_WINDOW)
+otp_send_limiter = SlidingWindowLimiter("otp_send", OTP_SEND_ATTEMPTS, OTP_SEND_WINDOW)
 
 
 def client_ip(request):

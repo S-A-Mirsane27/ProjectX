@@ -151,11 +151,14 @@ def parse_listing(html: str, listing_url: str = LISTING_URL) -> dict:
     return {"items": items, "total_pages": None, "notes": notes, "stats": {"skipped_non_projects": skipped}}
 
 
-async def fetch_projects(limit: int = 250, max_days: int = 21, max_pages: int = 5,
+async def fetch_projects(limit: int = 250, max_days: int = 21, max_pages: int = 1,
                          client=None, delay: float = 1.3):
+    # robots.txt of parscoders.com disallows every URL containing a query
+    # string (``Disallow: *?*``), so only the canonical first listing page is
+    # fetched. A caller cannot raise this limit to a disallowed URL.
     return await common.crawl(
-        page_url=lambda page: LISTING_URL if page == 1 else f"{LISTING_URL}?page={page}",
+        page_url=lambda page: LISTING_URL,
         parse_page=parse_listing,
-        limit=limit, max_days=max_days, max_pages=max_pages, delay=delay, client=client,
+        limit=limit, max_days=max_days, max_pages=1, delay=delay, client=client,
         empty_message="پروژه‌ای در بازه‌ی زمانی خواسته‌شده پیدا نشد یا ساختار صفحه تغییر کرده است.",
     )

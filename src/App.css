@@ -250,7 +250,8 @@
 .px-auth { padding: 30px 28px 26px; display: grid; gap: 14px; }
 .px-auth h2 { font-size: 21px; }
 .px-auth__lead { color: var(--c-text-2); font-size: 14px; }
-.px-auth__google { display: flex; justify-content: center; }
+.px-auth__google { display: flex; justify-content: center; max-width: 100%; overflow: hidden; }
+.px-auth__google > div { max-width: 100%; }
 .px-divider { display: flex; align-items: center; gap: 12px; color: var(--c-text-2); font-size: 13px; }
 .px-divider::before, .px-divider::after { content: ''; flex: 1; height: 1px; background: var(--c-line); }
 
@@ -468,6 +469,7 @@
   .px-grid { gap: 10px; }
   .px-card__skills { display: none; }
   .px-main { padding-inline: 12px; }
+  .px-auth { padding: 26px 18px 22px; }
 }
 
 /* ============ آیکون ذخیره (Bookmark) ============ */

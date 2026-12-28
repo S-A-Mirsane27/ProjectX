@@ -11,6 +11,10 @@ const AUTH_401_SUPPRESSED = new Set([
   '/api/auth/register',
   '/api/auth/google',
   '/api/auth/set-password',
+  '/api/auth/verify-email',
+  '/api/auth/verify-email/resend',
+  '/api/auth/password-reset/request',
+  '/api/auth/password-reset/confirm',
 ])
 
 // Phase 3: مهاجرت Bearer حذف شده است؛ کلیدهای قدیمی فقط یک‌بار پاک می‌شوند.

@@ -23,7 +23,7 @@ export default function SettingsPage() {
     let tries = 0
     const setup = () => {
       if (cancelled || !googleRef.current) return
-      if (!window.google) {
+      if (!window.google?.accounts?.id) {
         if (tries < 20) { tries += 1; timer = setTimeout(setup, 200) }
         return
       }
@@ -32,7 +32,12 @@ export default function SettingsPage() {
         callback: (response) => setGoogleCredential(response.credential),
       })
       googleRef.current.innerHTML = ''
-      window.google.accounts.id.renderButton(googleRef.current, { theme: theme === 'dark' ? 'filled_black' : 'outline', size: 'large', width: 320, text: 'continue_with' })
+      window.google.accounts.id.renderButton(googleRef.current, {
+        theme: theme === 'dark' ? 'filled_black' : 'outline',
+        size: 'large',
+        width: Math.min(320, googleRef.current.clientWidth || 320),
+        text: 'continue_with',
+      })
     }
     setup()
     return () => { cancelled = true; if (timer) clearTimeout(timer) }
@@ -40,10 +45,10 @@ export default function SettingsPage() {
 
   async function changePassword(e) {
     e.preventDefault()
+    if (hasPassword && !currentPassword) { toast('برای تغییر رمز، رمز فعلی را وارد کن.', 'error'); return }
+    if (!hasPassword && !googleCredential) { toast('برای تعیین رمز، ابتدا با گوگل وارد شو.', 'error'); return }
     if (password.length < 10) { toast('رمز جدید باید حداقل ۱۰ کاراکتر باشد.', 'error'); return }
     if (password !== confirm) { toast('رمز جدید و تکرار آن یکسان نیستند.', 'error'); return }
-    if (hasPassword && !currentPassword) { toast('برای تغییر رمز، رمز فعلی را وارد کن.', 'error'); return }
-    if (!hasPassword && !googleCredential) { toast('برای تعیین رمز، ابتدا با گوگل دوباره وارد شو.', 'error'); return }
     setBusy(true)
     try {
       const payload = hasPassword
@@ -53,7 +58,7 @@ export default function SettingsPage() {
       replaceSession(data)
       setCurrentPassword(''); setPassword(''); setConfirm(''); setGoogleCredential('')
       const revoked = Number(data.revoked_sessions) || 0
-      toast(`رمز عبور به‌روزرسانی شد؛ ${revoked} نشست قبلی بسته شد و نشست این دستگاه تازه شد.`, 'success')
+      toast(`رمز فعلی به‌روزرسانی شد؛ ${revoked} نشست قبلی بسته شد و نشست این دستگاه تازه شد.`, 'success')
     } catch (err) { toast(err.message, 'error') } finally { setBusy(false) }
   }
 
@@ -78,20 +83,21 @@ export default function SettingsPage() {
           </div>
         </section>
         <section className="px-panel">
-          <h2><Icon name="lock" size={19} />{hasPassword ? 'تغییر رمز عبور' : 'تعیین رمز عبور'}</h2>
+          <h2><Icon name="lock" size={19} />{hasPassword ? 'تغییر رمز عبور' : 'تعیین رمز'}</h2>
           {user ? (
             <form className="px-form" onSubmit={changePassword}>
               {hasPassword ? (
-                <label className="px-field"><span>رمز عبور فعلی</span>
+                <label className="px-field"><span>رمز فعلی</span>
                   <input type="password" maxLength={128} dir="ltr" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label>
               ) : (
-                <div className="px-note"><Icon name="shield-check" size={18} />این حساب با گوگل ساخته شده است؛ برای تعیین رمز، با همان حساب گوگل دوباره وارد شو.</div>
+                <div className="px-note"><Icon name="shield-check" size={18} />این حساب با گوگل ساخته شده است؛ برای تعیین رمز، با همان حساب گوگل دوباره وارد شو. اگر به گوگل دسترسی نداری، از گزینه‌ی «رمز فعلی را فراموش کرده‌ای؟» در پنجره‌ی ورود، رمز را با کد ایمیل تعیین کن.</div>
               )}
               {!hasPassword && (GOOGLE_CLIENT_ID
                 ? <div ref={googleRef} className="px-auth__google" />
                 : <div className="px-note px-note--error" role="alert"><Icon name="circle-alert" size={18} />ورود مجدد گوگل روی این نصب فعال نیست؛ تا فعال‌شدن آن تعیین رمز ممکن نیست.</div>)}
               {!hasPassword && googleCredential && <div className="px-note"><Icon name="check" size={18} />هویت گوگل تأیید شد.</div>}
-              <label className="px-field"><span>رمز عبور جدید <small>(حداقل ۱۰ کاراکتر)</small></span>
+              {!hasPassword && <button type="button" className="px-linkbtn" onClick={() => openAuth('forgot')}>تعیین رمز با کد ایمیل</button>}
+              <label className="px-field"><span>رمز جدید <small>(حداقل ۱۰ کاراکتر)</small></span>
                 <input type="password" minLength={10} maxLength={128} dir="ltr" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
               <label className="px-field"><span>تکرار رمز جدید</span>
                 <input type="password" minLength={10} maxLength={128} dir="ltr" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>

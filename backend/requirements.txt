@@ -1,6 +1,12 @@
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30,<1.0
 httpx>=0.27,<1.0
+google-auth>=2.30,<3.0
+requests>=2.31,<3.0
+# RSA signature verification (google-auth transport) + offline test signing keys.
+cryptography>=42,<52
+# JWK certificate set returned by Google's ID-token certs endpoint (google-auth).
+PyJWT>=2.8,<3.0
 beautifulsoup4>=4.12,<5.0
 email-validator>=2.2,<3.0
 python-dotenv>=1.0,<2.0

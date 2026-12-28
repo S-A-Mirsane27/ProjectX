@@ -311,8 +311,8 @@ def _overlaps(span: tuple[int, int], spans: Iterable[tuple[int, int]]) -> bool:
     return any(not (end <= a or start >= b) for a, b in spans)
 
 
-def _find_skills(text: str) -> list[tuple[int, int, str]]:
-    """همه‌ی مهارت‌های ذکرشده را با طولانی‌ترین تطبیق پیدا می‌کند."""
+def _find_legacy_skills(text: str) -> list[tuple[int, int, str]]:
+    """مهارت‌های واژگان قدیمی (پایه‌ی مشترک با تاکسونومی مرکزی)."""
     found: list[tuple[int, int, str]] = []
     occupied: list[tuple[int, int]] = []
     for alias in _ALIAS_ORDER:
@@ -332,17 +332,22 @@ def _find_skills(text: str) -> list[tuple[int, int, str]]:
     return found
 
 
+def _find_skills(text: str) -> list[tuple[int, int, str]]:
+    """همه‌ی مهارت‌ها (واژگان قدیمی + ورودی‌های تاکسونومی مرکزی) با طولانی‌ترین تطبیق."""
+    import skill_taxonomy
+
+    return skill_taxonomy.find_skill_spans(text, _normalized=True)
+
+
 @lru_cache(maxsize=4096)
 def skill_forms(skill: str) -> tuple[str, ...]:
     """همه‌ی شکل‌های نرمال‌شده‌ی یک مهارت برای تطبیق در فیلترها."""
     key = normalize(skill)
-    canonical = key if key in SKILLS else _ALIAS_CANON.get(key)
-    if canonical is None:
-        return (key,) if key else ()
-    data = SKILLS[canonical]
-    forms = {normalize(canonical), *(normalize(alias) for alias in data.get("aliases", []))}
-    forms.discard("")
-    return tuple(sorted(forms, key=lambda item: (-len(item), item)))
+    if not key:
+        return ()
+    import skill_taxonomy
+
+    return skill_taxonomy.forms(key)
 
 
 @lru_cache(maxsize=4096)
@@ -353,7 +358,9 @@ def canonical_skill(skill: str) -> str | None:
         return None
     if key in SKILLS:
         return key
-    return _ALIAS_CANON.get(key)
+    import skill_taxonomy
+
+    return skill_taxonomy.canonical_name(key)
 
 
 _RELATED_CACHE: dict[str, tuple[str, ...]] = {}
@@ -370,12 +377,9 @@ def related_skills(skill: str) -> tuple[str, ...]:
     cached = _RELATED_CACHE.get(key)
     if cached is not None:
         return cached
-    canonical = canonical_skill(key)
-    if canonical is None:
-        result = (key,) if key else ()
-    else:
-        members = tuple(member for member in SKILL_FAMILIES.get(canonical, ()) if member in SKILLS)
-        result = (canonical, *members)
+    import skill_taxonomy
+
+    result = skill_taxonomy.related_skills(key)
     _RELATED_CACHE[key] = result
     return result
 
@@ -511,9 +515,11 @@ def positive_skill_mentions(text: str) -> list[tuple[int, int, str, str]]:
 
 def skill_label(skill: str) -> str:
     key = normalize(skill)
-    for canonical, data in SKILLS.items():
-        if normalize(canonical) == key or key in {normalize(a) for a in data.get("aliases", [])}:
-            return str(data.get("label") or canonical)
+    import skill_taxonomy
+
+    entry = skill_taxonomy.lookup(key)
+    if entry:
+        return str(entry.get("label") or entry.get("canonical_name") or skill or "")
     return str(skill or "")
 
 
